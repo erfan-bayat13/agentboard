@@ -1,5 +1,5 @@
 // The overview: one sentence, the board over time, then the decisions that wait for the user.
-import {against, basis, citation, escape, seen, text, when} from '/shared.js';
+import {against, basis, citation, escape, named, seen, text, when} from '/shared.js';
 import {connect, duration, timeline} from '/overview/timeline.js';
 
 const words = value => value ? String(value).replaceAll('_', ' ') : 'unknown';
@@ -9,7 +9,7 @@ const split = ref => { const cut = ref.indexOf(':'); return [ref.slice(0, cut), 
 const titled = (entries, id) => { const entry = entries.find(entry => entry.id === id); return entry?.title || id; };
 
 export function place({path, selector: {kind, name, start, end}}) {
-  return kind === 'function' ? `${name}() in ${path}` : kind === 'lines' ? `lines ${start}–${end} of ${path}` : path;
+  return kind === 'function' ? `${named(name)} in ${path}` : kind === 'lines' ? `lines ${start}–${end} of ${path}` : path;
 }
 
 // What waits for the user. A report and the critical code it is about share one entry.

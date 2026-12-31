@@ -42,7 +42,7 @@ function renderList() {
   let content;
   if (tab === 0) content = (data.finished && data.items.length ? '<p class="quiet">This run is finished, so a review here covers its files as they were at the end. The Board compares with the files as they are now.</p>' : '') + (data.items.map(itemCard).join('') || empty('No review items. Check Files for observed changes.'));
   if (tab === 1) content = data.files.map(f => `<article>${[f.status,...f.tags].map(badge).join('')}
-    ${f.functions?.length ? '<p>Changed functions: ' + escape(f.functions.join(', ')) + '</p>' : ''}
+    ${f.functions?.length ? '<p>Changed functions: ' + escape(f.functions.map(name => (f.kernels?.includes(name) ? 'kernel ' : '') + name).join(', ')) + '</p>' : ''}
     ${diff(f)}</article>`).join('') || empty(data.unavailable ? 'Changes unknown.' : 'No changes since the run started.');
   if (tab === 2) content = data.events.map(e => {
     const target = e.item && data.items.find(i => i.id === e.item);

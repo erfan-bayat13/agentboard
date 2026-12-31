@@ -74,6 +74,14 @@ class WatchTest(Case):
             [("load", 4, 5), ("Trainer.step", 9, 11)],
         )
         self.assertEqual(shown["functions"][0]["hash"], sha("def load():", "    return 1"))
+        self.assertEqual(shown["left_out"], [])
+        kernels = self.file("blur.cu")[1]["functions"]
+        self.assertEqual(
+            [(f["name"], f["kind"], f["start"], f["end"]) for f in kernels],
+            [("blur", "kernel", 1, 4), ("run", "function", 6, 8)],
+        )
+        self.assertEqual(kernels[0]["hash"], sha(*KERNEL.splitlines()[:4]))
+        self.put("blur.cu", KERNEL + "}\n")
         self.assertIsNone(self.file("blur.cu")[1]["functions"])
         self.put("train.py", "def broken(:\n")
         self.assertIsNone(self.file("train.py")[1]["functions"])
@@ -109,6 +117,39 @@ class WatchTest(Case):
         self.assertEqual(state(KERNEL.replace("3.0f", "2.0f")), ("ok", 2, 3, None, True))
         self.assertEqual(state("// new\n" + KERNEL + KERNEL), ("unavailable", None, None, 2, True))
         self.assertEqual(state("// short\n"), ("missing", None, None, None, True))
+
+    def test_a_kernel_is_followed_by_name(self):
+        shown = self.file("blur.cu")[1]["functions"][0]
+        selector = dict(kind="function", name="blur", hash=shown["hash"])
+        self.put("blur.cu", KERNEL.replace("3.0f", "2.0f"))
+        self.assertEqual(self.watch("k", "blur.cu", selector=selector), 409)
+        self.put("blur.cu", KERNEL)
+        self.assertEqual(self.watch("k", "blur.cu", selector=selector), 200)
+
+        def state(text):
+            self.put("blur.cu", text)
+            found = self.targets()["k"]
+            return tuple(found[name] for name in ("status", "start", "end", "places", "needs_you"))
+
+        moved = "void before() {}\n" + KERNEL.replace("int n = 1", "int n = 2")
+        self.assertEqual(state(moved), ("ok", 2, 5, None, False))
+        self.assertEqual(state(KERNEL.replace("3.0f", "2.0f")), ("ok", 1, 4, None, True))
+        overload = "__global__ void blur(double *a) {}\n"
+        self.assertEqual(state(KERNEL + overload), ("unavailable", None, None, 2, True))
+        self.assertEqual(state(KERNEL.replace("blur", "sharpen")), ("missing", None, None, None, True))
+        self.assertEqual(state("#if A\nvoid blur() {\n#else\nvoid blur(int a) {\n#endif\n}\n"),
+                         ("unavailable", None, None, None, True))  # fmt: skip
+
+    def test_overloads_are_chosen_with_their_parameters(self):
+        self.put("blur.cu", KERNEL + "__global__ void blur(double *a) { a[0] = 1; }\n")
+        name = "blur(double *a)"
+        self.assertEqual([f["name"] for f in self.file("blur.cu")[1]["functions"]], ["blur(float *a)", "run", name])
+        self.assertEqual(self.watch("k", "blur.cu", selector=dict(kind="function", name="blur")), 400)
+        self.assertEqual(self.watch("k", "blur.cu", selector=dict(kind="function", name=name)), 200)
+        self.put("blur.cu", KERNEL.replace("3.0f", "2.0f") + "__global__ void blur(double *a) { a[0] = 1; }\n")
+        self.assertFalse(self.targets()["k"]["needs_you"])
+        self.put("blur.cu", KERNEL)  # the other overload is not taken for this one
+        self.assertEqual(self.targets()["k"]["status"], "missing")
 
     def test_accepted_text_that_became_ambiguous(self):
         self.lines("k", 2, 3)

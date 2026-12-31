@@ -8,6 +8,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+from . import cfamily
+
 MANIFESTS = {
     "package.json",
     "pyproject.toml",
@@ -176,6 +178,7 @@ def changes(before, after, scope):
             status="added" if not old else "deleted" if not new else "modified",
             diff=None,
             functions=None,
+            kernels=[],
             added=None,
             removed=None,
         )
@@ -197,4 +200,6 @@ def changes(before, after, scope):
                 file["functions"] = sorted(
                     k for k in left.keys() | right.keys() if left.get(k) != right.get(k)
                 )
+        elif cfamily.handles(path) and (found := cfamily.changed(a, b)):
+            file["functions"], file["kernels"] = found
     return files, items

@@ -94,7 +94,7 @@ class Api:
             raise ValueError("This file is binary, a link or too large to show")
         return dict(
             worktree=self.board.worktree, path=path, lines=watchlist.split_lines(text),
-            functions=watchlist.functions(text, path),
+            functions=watchlist.functions(text, path), left_out=watchlist.left_out(text, path),
         )  # fmt: skip
 
     def visible(self, path):

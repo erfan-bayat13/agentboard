@@ -1,5 +1,5 @@
 // Code: which files changed, by how much, and what the fixed rules noticed.
-import {escape} from '/shared.js';
+import {compiled, escape, named} from '/shared.js';
 import {place} from '/overview/overview.js';
 import {count, number} from '/pages/charts.js';
 import {click, findings} from '/pages/findings.js';
@@ -12,7 +12,7 @@ function row(file, most, project) {
   const targets = project.targets.filter(entry => entry.path === file.path && entry.worktree === file.worktree), width = value => ((value ?? 0) / most * 100).toFixed(1);
   const tags = [targets.length && `<em>Critical: ${escape(targets.map(place).join(', '))}</em>`, file.tags.includes('manifest') && '<em>Dependencies</em>', file.tags.includes('outside scope') && '<em>Outside the agreed scope</em>'].filter(Boolean);
   return `<li><details data-file="${escape(`${file.worktree}\n${file.path}`)}"><summary><span class="file"><b>${escape(file.path.split('/').at(-1))}</b>${file.status === 'modified' ? '' : ` <small>${escape(file.status)}</small>`} ${tags.join(' ')}
-        ${file.functions?.length ? `<small class="functions">${escape(file.functions.slice(0, 5).map(name => name + '()').join(', '))}${file.functions.length > 5 ? ` and ${file.functions.length - 5} more` : ''}</small>` : ''}</span>
+        ${file.functions?.length ? `<small class="functions">${escape(file.functions.slice(0, 5).map(name => named(name, file.kernels)).join(', '))}${file.functions.length > 5 ? ` and ${file.functions.length - 5} more` : ''}</small>` : ''}</span>
       <svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="more" width="${width(file.added)}" height="10"/><rect class="less" x="${width(file.added)}" width="${width(file.removed)}" height="10"/></svg>
       <span class="sum">${file.added == null ? 'no preview' : `<i class="plus">+${number(file.added)}</i> <i class="minus">−${number(file.removed)}</i>`}</span></summary>
     <div class="diff"><p class="fine">Loading the change…</p></div></details></li>`;
@@ -25,7 +25,7 @@ const diff = file => file?.diff ? `<pre tabindex="0" role="region" aria-label="C
 function offer(file, project) {
   if (!file.diff || file.status === 'deleted') return '';
   if (file.worktree !== watch.here(project)) return `<p class="fine">To watch code in this file, open AgentBoard in worktree ${escape(file.worktree)}.</p>`;
-  return `<p><button data-watch-path="${escape(file.path)}">${/\.pyi?$/.test(file.path) ? 'Watch a function or lines' : 'Watch lines'}</button></p>`;
+  return `<p><button data-watch-path="${escape(file.path)}">${compiled(file.path) ? 'Watch a function, kernel or lines' : /\.pyi?$/.test(file.path) ? 'Watch a function or lines' : 'Watch lines'}</button></p>`;
 }
 
 let current;
@@ -38,7 +38,8 @@ async function show(event) {
   let html;
   try {
     const change = file.run ? (await actions.run(file.run)).files.find(entry => entry.path === path) : await actions.diff(worktree, path);
-    html = offer({...file, diff: change?.diff}, project) + diff(change);
+    const unclear = compiled(path) && !file.functions && change?.diff ? '<p class="fine">Could not read this file’s structure, so changed functions are unknown. This is the plain comparison.</p>' : '';
+    html = offer({...file, diff: change?.diff}, project) + unclear + diff(change);
   }
   catch (error) { delete box.dataset.loaded; html = `<p class="fine">Could not load the change. ${escape(error.message)}</p>`; }
   box.querySelector('.diff').innerHTML = html;
@@ -59,7 +60,8 @@ export function render(root, project, actions) {
     <section><h3>Worth a look</h3>${findings(project, false, files.length ? 'The rules found nothing to point out. They check Python structure, dependencies and silenced checkers, not whether the code is right.' : 'No changes to check.')}
       ${project.items.some(item => item.kind === 'finding' && !item.about_tests) ? '<p class="fine">Found by fixed rules, without a language model. Each one may be on purpose.</p>' : ''}</section>
     ${watch.section(root, project, actions)}
-    ${files.length ? `<section><h3>What changed</h3>${[...groups].map(([name, entries]) => `<div class="folder"><h4>${escape(name)}</h4><ul class="files">${entries.map(file => row(file, most, project)).join('')}</ul></div>`).join('')}</section>` : ''}</div>`;
+    ${files.length ? `<section><h3>What changed</h3>${[...groups].map(([name, entries]) => `<div class="folder"><h4>${escape(name)}</h4><ul class="files">${entries.map(file => row(file, most, project)).join('')}</ul></div>`).join('')}
+      ${files.some(file => compiled(file.path) && file.functions?.length) ? '<p class="fine">Functions and kernels in C, C++ and CUDA were found without a compiler, so their names are approximate. They say nothing about performance.</p>' : ''}</section>` : ''}</div>`;
   root.onclick = event => watch.click(event) || click(event, project, actions);
   root.onsubmit = watch.submit;
   root.oninput = watch.input;

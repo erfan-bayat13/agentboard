@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 
-from . import analysis
+from . import analysis, cfamily
 from .history import answers, claim, review_status
 
 
@@ -32,8 +32,8 @@ def select(entry, selector, path=None):
     """Find the selected text in one tree entry.
 
     `unavailable` means the selection cannot be judged: no readable text, Python
-    that does not parse, a function in another language, an ambiguous line block or
-    a malformed selector. `missing` means it is known to be gone. Pass `path` so
+    that does not parse, C, C++ or CUDA whose structure is not clear, a function in
+    another language, an ambiguous selection or a malformed selector. `missing` means it is known to be gone. Pass `path` so
     another language is recognised even if its text happens to parse as Python.
     """
     if entry is None:
@@ -46,6 +46,8 @@ def select(entry, selector, path=None):
     if text is None:
         return result("unavailable")
     if kind == "function":
+        if path and cfamily.handles(path):
+            return select_definition(text, selector.get("name"))
         if path and not path.endswith((".py", ".pyi")):
             return result("unavailable")
         return select_function(text, selector.get("name"))
@@ -85,6 +87,16 @@ def select_function(text, wanted):
     return cut(split_lines(text), known[wanted])
 
 
+def select_definition(text, wanted):
+    """A function or kernel in C, C++ or CUDA. Overloads are never mixed up."""
+    known = cfamily.find(text, wanted)
+    if known is None or len(known) > 1:
+        return result("unavailable", places=len(known) if known else None)
+    if not known:
+        return result("missing")
+    return excerpt("ok", split_lines(text), known[0].start, known[0].end)
+
+
 def cut(lines, found):
     """The lines of a function, with its decorators."""
     start = found.lineno
@@ -96,17 +108,31 @@ def cut(lines, found):
 
 
 def functions(text, path):
-    """The functions a user can choose from, in file order. None if the file is not
-    Python or does not parse."""
+    """The functions a user can choose from, in file order. None if the structure of the
+    file cannot be read."""
+    if cfamily.handles(path):
+        found = cfamily.choices(text)
+        lines = split_lines(text)
+        return found and [
+            dict(name=name, start=d.start, end=d.end, kind=d.kind,
+                 hash=excerpt("ok", lines, d.start, d.end)["version"])
+            for name, d in found[0]
+        ]  # fmt: skip
     known = definitions(text) if path.endswith((".py", ".pyi")) else None
     if known is None:
         return None
     lines = split_lines(text)
     found = [(name, cut(lines, node)) for name, node in known.items()]
     return [
-        dict(name=name, start=part["start"], end=part["end"], hash=part["version"])
+        dict(name=name, start=part["start"], end=part["end"], kind="function", hash=part["version"])
         for name, part in sorted(found, key=lambda pair: pair[1]["start"])
     ]
+
+
+def left_out(text, path):
+    """Definitions nobody can choose, because their name and parameters occur twice."""
+    found = cfamily.choices(text) if cfamily.handles(path) else None
+    return found[1] if found else []
 
 
 def excerpt(status, lines, start, end):
@@ -382,7 +408,7 @@ def changed_files(compared):
     for proof, _ in compared:
         for file in proof["files"]:
             key = proof["worktree"], file["path"]
-            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "tags")}
+            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "kernels", "tags")}
             result.setdefault(key, dict(kept, worktree=proof["worktree"], run=proof["id"]))
     return list(result.values())
 
