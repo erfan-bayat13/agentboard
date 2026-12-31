@@ -46,6 +46,8 @@ class RuleTest(unittest.TestCase):
         two = test("    assert f(1)\n    assert f(2)\n")
         self.assertIn("assertions-removed", rules(two, test("    assert f(1)\n")))
         self.assertIn("no-assertion", rules({}, test("    f(1)\n")))
+        self.assertIn("no-assertion", rules({}, test("    assert True\n")))
+        self.assertNotIn("no-assertion", rules({}, test("    try:\n        f(1)\n    except E:\n        return\n    assert False\n")))
         self.assertIn("test-removed", rules(two, tree(tests__test_a="x = 1\n")))
         self.assertIn("test-removed", rules(two, {}))
         self.assertEqual(rules(two, two), [])
@@ -280,8 +282,53 @@ class ProofTest(Repository):
         (task,) = project(self.board)["proof"]
         return {step["key"]: step["state"] for step in task["steps"]}, task
 
-    def measure(self, code="pass"):
-        testrun.run(self.board, [sys.executable, "-c", code], run=self.run_id)
+    def measure(self, code="pass", missed=(), files=("a.py",), **options):
+        """Run a command that writes a made-up coverage report. `files=None` writes none."""
+        report = Path(self.enterContext(tempfile.TemporaryDirectory())) / "coverage.json"
+        if files is not None:
+            data = dict(totals=dict(percent_covered=90), files={f: dict(missing_lines=list(missed)) for f in files})
+            code = f"open({str(report)!r}, 'w').write({json.dumps(data)!r}); {code}"
+            options["coverage_file"] = report
+        with contextlib.redirect_stderr(io.StringIO()):
+            testrun.run(self.board, [sys.executable, "-c", code], **dict(dict(run=self.run_id), **options))
+
+    def pass_step(self):
+        step = self.steps()[1]["steps"][3]
+        return step["state"], step["summary"], step["detail"]
+
+    def test_a_pass_says_what_it_is_known_to_reach(self):
+        here = "Measured on this code. "
+        self.measure()
+        self.assertEqual(self.pass_step(), ("proven", "Passed", here + "Every changed line that can run was reached"))
+        self.measure(files=None)
+        self.assertEqual(self.pass_step(), ("weak", "Passed", here + "No coverage recorded, so what it reaches is unknown"))
+        self.measure(missed=[2])
+        self.assertEqual(self.pass_step(), ("weak", "Passed", here + "1 changed line not reached"))
+        self.measure(files=["tests/test_a.py"])  # a.py was never imported
+        words = here + "1 changed file not in the coverage, so what it reaches there is unknown"
+        self.assertEqual(self.pass_step(), ("weak", "Passed", words))
+        self.assertEqual(project(self.board)["tests"]["measured"][0]["not_in_coverage"], ["a.py"])
+
+    def test_a_weak_test_never_looks_like_a_full_check(self):
+        self.put("tests/test_a.py", "def test_f():\n    assert True\n")
+        self.measure()
+        state, _, detail = self.pass_step()
+        self.assertEqual(state, "weak")
+        self.assertIn("1 thing worth a look in the tests", detail)
+
+    def test_no_coverage_is_needed_if_no_code_changed(self):
+        self.put("a.py", "def f():\n    return 1\n")
+        self.put("README.md", "x\n")
+        self.measure(files=None)
+        self.assertEqual(self.pass_step()[::2], ("proven", "Measured on this code. No code file changed"))
+
+    def test_coverage_against_another_start_is_unknown(self):
+        self.board.finish(self.run_id)
+        self.run_id = self.board.start("Return four", ["a.py"], [], "t")
+        self.put("a.py", "def f():\n    return 4\n")
+        self.measure(run=None, thread="t")
+        step = project(self.board)["proof"][0]["steps"][3]
+        self.assertEqual((step["state"], step["detail"]), ("weak", "Measured on this code. Coverage was not compared with the start of this task"))
 
     def review(self, state, versioned=True):
         for item in project(self.board)["items"]:
@@ -430,7 +477,8 @@ class ProofTest(Repository):
         self.measure()
         (task,) = project(self.board)["proof"]
         tested = task["steps"][3]
-        self.assertEqual((tested["state"], tested["detail"]), ("weak", "Another check failed before"))
+        self.assertEqual(tested["state"], "weak")
+        self.assertTrue(tested["detail"].endswith(". Another check failed before"), tested)
         self.say("test", summary="GPU passes", outcome="passed", tests=["gpu"])
         self.measure()
         self.assertEqual(self.steps()[0]["tested"], "proven")
@@ -448,6 +496,7 @@ class ShowcaseTest(unittest.TestCase):
             page = project(demo.showcase(Path(folder) / "demo"))
         self.assertEqual({item["rule"] for item in page["items"] if item["kind"] == "finding"}, {
             "dependency", "swallowed-error", "assertions-removed", "no-assertion", "test-removed", "similar-tests",
+            "project-rule",
         })  # fmt: skip
         self.assertEqual(len(page["tests"]["measured"]), 3)
         self.assertEqual([use["skill"] for use in page["skill_log"]], ["data-validation", "cuda-kernels"])

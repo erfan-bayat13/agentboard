@@ -36,6 +36,7 @@
 .page .agreed li{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;padding:7px 0;border-top:1px solid #e3e5ef}
 .page .agreed em{font-style:normal;color:#8e500a}
 .page .agreed li :is(p,details){flex-basis:100%;margin:0;max-width:80ch}
+.page .agreed li>div{flex-basis:100%}
 .page .agreed li ul{padding-left:14px}
 .page .agreed :is(b,p){overflow-wrap:anywhere}
 .page .agreed>.link{margin-top:12px}

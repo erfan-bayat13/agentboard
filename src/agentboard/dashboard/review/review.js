@@ -220,7 +220,7 @@ function itemPage(id, context) {
     <div class="columns">${['assessment', 'decision'].includes(item.kind) ? `<section><h3>Accepted requirement</h3>${
       item.requirements.map(ref => cited(ref, project)).join('') || note('This report names no requirement.')}</section>` : ''}
     <section><h3>Source</h3>${facts([
-      ['From', by(event) || (item.kind === 'scope' ? 'Git, compared with the declared scope of the run' : item.kind === 'gap' ? 'No report mentions this skill' : item.kind === 'finding' ? 'AgentBoard compared the files. No language model was used' : 'Unknown')],
+      ['From', by(event) || (item.kind === 'scope' ? 'Git, compared with the declared scope of the run' : item.kind === 'gap' ? 'No report mentions this skill' : item.rule === 'project-rule' ? 'Your rule in .agentboard.toml, compared with what is known about this run. No language model was used' : item.kind === 'finding' ? 'AgentBoard compared the files. No language model was used' : 'Unknown')],
       ['Thread', thread ? link('thread:' + thread.id, thread.title || thread.id) : item.thread ? escape(item.thread) : 'Unknown'],
       ['Run', item.run?.value ? `${link('run:' + item.run.value, item.run.value)} ${how(item.run.basis)}` : 'Unknown'],
       ['Judges', item.about.map(ref => link(ref, text(project.events[origin(ref)], project))).join('<br>')]])}</section></div>

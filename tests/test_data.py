@@ -354,7 +354,8 @@ class CleanTest(Case):
         evidence = self.board.evidence(self.board.trees())[run]
         body = dict(source="observed", outcome="passed", command="t", code=code_digest(evidence["current"]))
         step = tested([dict(id="x", body=body)], evidence, [])
-        self.assertEqual((step["state"], step["detail"]), ("weak", "Source text removed, so test changes are unknown"))
+        self.assertEqual(step["state"], "weak")
+        self.assertIn("Source text removed, so test changes are unknown", step["detail"])
 
     def test_write_ahead_log_and_second_process(self):
         run = self.old_run()

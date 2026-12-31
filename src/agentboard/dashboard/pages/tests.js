@@ -18,6 +18,8 @@ function latest(run) {
   return `<section class="latest ${escape(outcome)}"><p class="result">${escape(title)}</p>
     <p>Measured ${when(run.at)} in ${took(run.seconds)} with <code>${escape(run.command)}</code></p>
     <p class="${sure === false ? 'warn' : 'fine'}">${sure == null ? 'It is unknown whether files changed since.' : sure ? 'No file has changed since, so this result is about the current code.' : 'Files changed since, so this result may be out of date.'}</p>
+    ${outcome === 'passed' && run.coverage == null ? '<p class="fine">No coverage was recorded, so what these tests reach is unknown.</p>' : ''}
+    ${run.not_in_coverage?.length ? `<p class="fine">Changed, but not in the coverage: ${escape(run.not_in_coverage.join(', '))}. What the tests reach there is unknown.</p>` : ''}
     ${run.failures.length ? `<ul class="failures">${run.failures.map(name => `<li>${escape(name)}</li>`).join('')}</ul>` : ''}</section>`;
 }
 

@@ -30,6 +30,24 @@ Setup shows every change and asks before it writes. `agentboard setup --undo` re
 
 The dashboard compares working files against a run's start snapshot. It shows diffs, changed Python functions, scope warnings and reports from one or more agents. A coordinator can flag a conflict with the original task. AgentBoard does not infer general requirement violations from code. Tokens, skills and tests depend on reports. Use Refresh to update an active run.
 
+For each task the board shows how far it is checked: what changed, what was tested and what you decided. A check does not mean that the code is right. A passing test says what it is known to reach, which needs a coverage report (`agentboard test --coverage`).
+
+You can write your own rules in an optional `.agentboard.toml` in the repository root. Decisions then shows for each run whether a rule was followed, may not have been, or cannot be judged.
+
+```toml
+[[rules]]
+text = "Read the CUDA guide before editing a kernel"
+when = "src/**/*.cu"
+skill = "cuda-review"
+
+[[rules]]
+text = "Change or run the tests with every code change"
+when = "src/**"
+tests = "tests/**"
+```
+
+`*` matches within one name and `**` any number of folders. The [contract](docs/dev/contract.md) describes how each result is decided.
+
 AgentBoard runs in infrastructure you control. The prototype listens on loopback and sends no telemetry to AgentBoard or model providers. Real runs persist in `agentboard.sqlite` inside the repository's shared Git directory. All linked worktrees of a repository use the same file, and history the first prototype saved in a linked worktree is copied in automatically. Your coding agent has its own data handling settings.
 
 ### What is stored, and how to limit it

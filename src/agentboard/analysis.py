@@ -33,6 +33,7 @@ RULES = {
 TEST_RULES = {
     "test-removed", "test-skipped", "assertions-removed", "no-assertion", "similar-tests",
 }  # fmt: skip
+CODE = re.compile(r"\.(?:py|pyx|[cm]?[jt]sx?|go|rs|java|kt|rb|cs|c|cc|cpp|h|hpp|cu|cuh|swift|scala|php|sh)$")
 SILENCED = re.compile(
     r"#\s*(?:type:\s*ignore|noqa|pylint:\s*disable|pragma:\s*no cover)"
     r"|//\s*@ts-(?:ignore|nocheck|expect-error)|eslint-disable|//\s*nolint|#\[allow\("
@@ -55,6 +56,11 @@ def is_test_file(path):
     )
 
 
+def is_code(path):
+    """A source file that is not a test. Configuration and text are left out."""
+    return bool(CODE.search(path)) and not is_test_file(path)
+
+
 def body(node):
     """Everything inside a function, except nested functions and classes."""
     todo = list(ast.iter_child_nodes(node))
@@ -66,8 +72,8 @@ def body(node):
 
 
 def is_assertion(node):
-    if isinstance(node, ast.Assert):
-        return True
+    if isinstance(node, ast.Assert):  # `assert True` cannot fail, so it checks nothing
+        return not (isinstance(node.test, ast.Constant) and node.test.value)
     if not isinstance(node, ast.Call):
         return False
     name = getattr(node.func, "attr", None) or getattr(node.func, "id", "")

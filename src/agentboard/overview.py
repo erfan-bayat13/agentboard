@@ -7,7 +7,7 @@ never holds their contents or diffs.
 from types import SimpleNamespace
 
 from . import board as storage
-from . import briefing, intent, proof, telemetry, verification, watchlist
+from . import briefing, intent, proof, rules, telemetry, verification, watchlist
 from .history import REVIEW_STATES, fold, hashes, tree_digest
 
 
@@ -27,11 +27,15 @@ def read(board):
     here = any(run["worktree"] == board.worktree for run in runs)
     commit = None if here else board.uncommitted(trees)
     compared = watchlist.comparisons(runs, evidence, trees, commit)
+    log = telemetry.skill_log(records, runs, state, evidence)
+    home = board.worktree if board.worktree in trees else "main"
+    checked = rules.check(records, runs, evidence, trees.get(home), home, log)
     return SimpleNamespace(
         visit=visit, records=records, runs=runs, trees=trees, evidence=evidence,
-        state=state, compared=compared, commit=commit,
+        state=state, compared=compared, commit=commit, rules=checked,
         items=items(records, runs, state, evidence, trees)
-        + watchlist.finding_items(records, compared),
+        + watchlist.finding_items(records, compared)
+        + rules.items(records, runs, evidence, checked),
     )  # fmt: skip
 
 
@@ -91,6 +95,7 @@ def compose(board, view, now=None):
         ],
         requirements=intent.requirements(records),
         next_requirement=intent.next_requirement(records),
+        rules=view.rules,
         proof=proofs(view),
         items=view.items,
         changes=briefing.changes(records, visit, trees, evidence, runs),
