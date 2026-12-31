@@ -80,6 +80,8 @@ uv run python -m unittest -v
 uv build
 ```
 
+[CI](.github/workflows/ci.yml) runs both on Python 3.11 and 3.14, then installs the wheel in a new environment and runs [tests/smoke_wheel.py](tests/smoke_wheel.py) with it.
+
 The Python runtime uses the standard library. The dashboard needs no frontend build step.
 
 ### Switching assistants or working in parallel
