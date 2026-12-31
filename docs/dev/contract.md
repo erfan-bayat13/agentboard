@@ -95,10 +95,10 @@ States:
 ### Rules
 
 1. **Duplicates.** Same ID and same body stores nothing new and returns the original. Same ID and a different body is an error. The client must not fill in `occurred_at` or hashes inside the body, or an honest retry would look like a conflict. Two reports with different IDs count twice. AgentBoard cannot tell they describe the same thing.
-2. **Updates are patches.** An omitted field is unchanged. An explicit `null` clears it. `workstreams` and `blocked_by` merge as sets, with `remove` to take entries out, so two concurrent writers both keep their additions. Moving a milestone out of `blocked` clears `blocked_by`.
+2. **Updates are patches.** An omitted field is unchanged. An explicit `null` clears it. `workstreams` and `blocked_by` merge as sets, with `remove` to take entries out, so two concurrent writers both keep their additions. An empty list adds nothing. Moving a milestone out of `blocked` clears `blocked_by`.
 3. **Current state follows `seq`.** The last received value of a field wins. Clocks on different machines cannot be trusted to decide this. When the winning event claims an earlier `occurred_at` than the one it replaced, the entity gets `out_of_order: true` and both events stay in the history.
 4. **Displayed time** is `occurred_at` if given and not later than `received_at`, otherwise `received_at`. Ties sort by `seq`.
-5. **Finished runs stay closed** to new reports. Later project events omit `run` and use `thread` or `launched_from`.
+5. **Finished runs stay closed** to new reports. Later project events omit `run` and use `thread` or `launched_from`. An experiment without a thread takes the one of its launching run.
 6. **Reopening.** A thread event with an existing ID continues that thread, whatever the agent label.
 7. **Thread activity** includes updates to experiments linked to that thread. Their reporters count as contributors.
 
@@ -132,7 +132,7 @@ Lists are always present and may be empty. Milestones, threads and experiments h
 
 `events` resolves every `event:` reference in the response, so the UI can show text and times without another request. It also holds all events of threads that are not `done`, for the thread page.
 
-- Each entry has `seq`, `type`, `basis`, `at` (displayed time), `agent`, `role`, `run`, `thread`, `subject`, `state` and `summary`. Fields that do not apply are `null`. A missing `thread` is filled from the event's run or experiment.
+- Each entry has `seq`, `type`, `basis`, `at` (displayed time), `received_at`, `agent`, `role`, `run`, `thread`, `subject`, `state` and `summary`. Fields that do not apply are `null`. A missing `thread` is filled from the event's run or experiment.
 - `subject` is what the event is about, such as `milestone:bench-gpu`. `state` is the state that event reported.
 - `summary` is the first present of the reporter's `summary`, `question`, `result`, `text` or `skill`. If all are absent it is `null`, and the UI writes a line from `subject` and `state`, such as "GPU latency measured: blocked".
 - Summaries are untrusted text. Snapshots and diffs are never included.
@@ -155,14 +155,15 @@ There is no "on track" value (AB-015), because the absence of reported problems 
 
 ### Threads waiting
 
-`waiting_on` is `"you"`, a reference such as `thread:cuda-fft`, or `null`. If a thread has an open `question` and no `waiting_on` was reported, the value is `"you"`. The question becomes an item until a later thread event clears it with `null`. Its item ID is the ID of the event that asked it.
+`waiting_on` is `"you"`, a reference such as `thread:cuda-fft`, or `null`. If a thread has an open `question` and no `waiting_on` was reported, the value is `"you"`. The question becomes an item until a later thread event clears it with `null` or marks the thread `done`. Its item ID is the ID of the event that first asked it. Repeating the same text does not ask again.
 
 ### Items
 
 - **`thread`** comes from the report, or from the run if the report names only a run. The UI reaches the workstream through the thread.
-- **`run`** tells the UI which `/data` response holds the diff. It is `reported` if the report names a run, and `observed` for scope warnings. Otherwise it is `inferred`: first the run of a decision listed in `about`, then the latest run in the same thread and worktree that changed one of the item's files. If neither exists it is unknown and the UI shows no diff.
+- **`run`** tells the UI which `/data` response holds the diff. It is `reported` if the report names a run, and `observed` for scope warnings. Otherwise it is `inferred`: first the run of a decision listed in `about`, then the latest run in the same thread and worktree that started before the report and changed one of the item's files. If neither exists it is unknown and the UI shows no diff.
 - **`about`** links an assessment to the decisions it judges. The UI shows them as one entry. AgentBoard never groups two items just because they mention the same file.
-- **`needs_you`** is true for conflicts and unclear assessments, scope warnings and questions while their review is `pending`, and for any item whose review is `stale` or `unknown`. Plain agent decisions and reporting gaps are listed but do not need you. This is D1's rule, which D3 also recommends. Critical code follows its own rule below.
+- **Order:** newest event first. An old assessment without a verdict counts as unclear.
+- **`needs_you`** is true for conflicts and unclear assessments, scope warnings and questions waiting on you, while their review is `pending`, and for any item whose review is `stale` or `unknown`. Plain agent decisions and reporting gaps are listed but do not need you. This is D1's rule, which D3 also recommends. Critical code follows its own rule below.
 
 ### Critical code
 
@@ -206,7 +207,7 @@ requirement:REQ-01@1  <- cited by <-  assessment event  -> files[] {path, hash}
    human accepts -> REQ-01@2                (stale when the version differs)
 ```
 
-- **Acceptance.** A proposal names the `base_version` it amends, or `null` for a new requirement. Accepting it creates the next version. If another version was accepted first, the server answers 409 and the proposal stays open. Old versions are never edited or removed. An agent can only propose.
+- **Acceptance.** A proposal names the `base_version` it amends, or `null` for a new requirement. Accepting it creates the next version. If another version was accepted first, the server answers 409 and the proposal stays open. Old versions are never edited or removed. An agent can only propose. Each open proposal has `id`, `kind`, `text`, `base_version`, `agent`, `at`, `outdated`, `basis` and `sources`.
 - **Assessments** cite an exact requirement version. After an amendment the old assessment still points to `@1` and gets `requirement_current: false`. It is not silently re-evaluated.
 - **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version.
 - **Target version** is the hash of the selected text, so edits elsewhere in the file do not reopen it.
@@ -223,6 +224,7 @@ requirement:REQ-01@1  <- cited by <-  assessment event  -> files[] {path, hash}
 | Versions differ | `stale`. It counts as needing attention |
 | Old review of a `scope/…` item | `current`. Its ID already fixes the content |
 | Any other review without a version | `unknown`. It counts as needing attention |
+| The worktree was removed, or Git cannot see a cited file | `unknown`. It does not reopen a review, because no change was seen |
 
 Reviews store hashes, not the reviewed text. The UI shows "changed since review" with the run's diff (AB-014).
 
@@ -238,7 +240,7 @@ Returning a file to exactly the bytes that were approved makes that approval cur
 - The user marks the page as seen. `POST /visit` returns the displayed `as_of` values, so events that arrived after rendering stay new.
 - `through_seq` only increases. An older tab cannot move it back.
 - A visit stores `through_seq`, `at` and path-to-hash pairs for each covered worktree, with no text. The server keeps the hash maps of recently served trees in memory. If it no longer has the posted digest, it answers 409 and the page refreshes.
-- `changes.events` lists agent and AgentBoard events with `seq` above the marker. The user's own actions are left out, and so are `usage` events, which appear under `tokens`. Run finishes are included (AB-016). `changes.files` lists paths whose hash differs from the visited tree.
+- `changes.events` lists agent and AgentBoard events with `seq` above the marker. The user's own actions are left out, and so are `usage` events, which appear under `tokens`. Run finishes are included (AB-016). `changes.files` lists paths whose hash differs from the visited tree. A worktree that cannot be compared, for example because it was removed, gives one entry with `path` and `status` `null` and basis `unknown`.
 - First visit: `visit` is `null`, and `changes` has `since: null` with empty lists. The UI says "First visit" instead of calling everything new.
 - There is one marker per store. The prototype has no user accounts.
 
@@ -351,25 +353,25 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   "by_phase":[{"key":"implementation","value":8160}]
  },
  "events":{
-  "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null},
-  "e02":{"seq":2,"type":"workstream","basis":"reported","at":"2026-12-30T17:01:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:training","state":null,"summary":null},
-  "e03":{"seq":3,"type":"requirement_proposal","basis":"reported","at":"2026-12-30T17:02:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":null,"state":null,"summary":"Keep SGD"},
-  "e04":{"seq":4,"type":"requirement_decision","basis":"human","at":"2026-12-30T17:05:00Z","agent":null,"role":null,"run":null,"thread":null,"subject":"event:e03","state":"accepted","summary":null},
-  "e05":{"seq":5,"type":"milestone","basis":"reported","at":"2026-12-30T17:10:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-baseline","state":"done","summary":null},
-  "e06":{"seq":6,"type":"milestone","basis":"reported","at":"2026-12-30T17:11:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"planned","summary":null},
-  "e07":{"seq":7,"type":"thread","basis":"reported","at":"2026-12-30T17:30:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"active","summary":null},
-  "e08":{"seq":8,"type":"thread","basis":"reported","at":"2026-12-30T19:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"thread:stabilize","state":"active","summary":null},
-  "e09":{"seq":9,"type":"decision","basis":"reported","at":"2026-12-30T19:40:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Switched to AdamW to stabilize updates"},
-  "e10":{"seq":10,"type":"usage","basis":"reported","at":"2026-12-30T19:45:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Optimizer change"},
-  "e11":{"seq":11,"type":"experiment","basis":"reported","at":"2026-12-30T20:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"running","summary":null},
-  "e12":{"seq":12,"type":"finish","basis":"observed","at":"2026-12-30T20:05:00Z","agent":null,"role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":"run:a1b2c3d4e5f6","state":null,"summary":null},
-  "e13":{"seq":13,"type":"progress","basis":"reported","at":"2026-12-30T21:30:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"First kernel draft"},
-  "e14":{"seq":14,"type":"skill","basis":"reported","at":"2026-12-30T22:10:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"cuda-review"},
-  "e15":{"seq":15,"type":"milestone","basis":"reported","at":"2026-12-30T22:30:00Z","agent":"worker-a","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"blocked","summary":null},
-  "e16":{"seq":16,"type":"experiment","basis":"reported","at":"2026-12-31T08:05:00Z","agent":"watcher","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"succeeded","summary":"Loss 0.31"},
-  "e17":{"seq":17,"type":"assessment","basis":"reported","at":"2026-12-31T08:10:00Z","agent":"lead","role":"coordinator","run":null,"thread":"stabilize","subject":null,"state":null,"summary":"AdamW conflicts with keeping SGD"},
-  "e18":{"seq":18,"type":"briefing","basis":"reported","at":"2026-12-31T08:12:00Z","agent":"lead","role":"coordinator","run":null,"thread":null,"subject":null,"state":null,"summary":"Benchmarking waits on the FFT kernel. Check the optimizer change."},
-  "e19":{"seq":19,"type":"thread","basis":"reported","at":"2026-12-31T08:20:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"waiting","summary":"Fix odd sizes first, or benchmark even sizes only?"}
+  "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null},
+  "e02":{"seq":2,"type":"workstream","basis":"reported","at":"2026-12-30T17:01:00Z","received_at":"2026-12-30T17:01:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:training","state":null,"summary":null},
+  "e03":{"seq":3,"type":"requirement_proposal","basis":"reported","at":"2026-12-30T17:02:00Z","received_at":"2026-12-30T17:02:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":null,"state":null,"summary":"Keep SGD"},
+  "e04":{"seq":4,"type":"requirement_decision","basis":"human","at":"2026-12-30T17:05:00Z","received_at":"2026-12-30T17:05:00Z","agent":null,"role":null,"run":null,"thread":null,"subject":"event:e03","state":"accepted","summary":null},
+  "e05":{"seq":5,"type":"milestone","basis":"reported","at":"2026-12-30T17:10:00Z","received_at":"2026-12-30T17:10:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-baseline","state":"done","summary":null},
+  "e06":{"seq":6,"type":"milestone","basis":"reported","at":"2026-12-30T17:11:00Z","received_at":"2026-12-30T17:11:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"planned","summary":null},
+  "e07":{"seq":7,"type":"thread","basis":"reported","at":"2026-12-30T17:30:00Z","received_at":"2026-12-30T17:30:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"active","summary":null},
+  "e08":{"seq":8,"type":"thread","basis":"reported","at":"2026-12-30T19:00:00Z","received_at":"2026-12-30T19:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"thread:stabilize","state":"active","summary":null},
+  "e09":{"seq":9,"type":"decision","basis":"reported","at":"2026-12-30T19:40:00Z","received_at":"2026-12-30T19:40:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Switched to AdamW to stabilize updates"},
+  "e10":{"seq":10,"type":"usage","basis":"reported","at":"2026-12-30T19:45:00Z","received_at":"2026-12-30T19:45:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Optimizer change"},
+  "e11":{"seq":11,"type":"experiment","basis":"reported","at":"2026-12-30T20:00:00Z","received_at":"2026-12-30T20:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"running","summary":null},
+  "e12":{"seq":12,"type":"finish","basis":"observed","at":"2026-12-30T20:05:00Z","received_at":"2026-12-30T20:05:00Z","agent":null,"role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":"run:a1b2c3d4e5f6","state":null,"summary":null},
+  "e13":{"seq":13,"type":"progress","basis":"reported","at":"2026-12-30T21:30:00Z","received_at":"2026-12-30T21:30:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"First kernel draft"},
+  "e14":{"seq":14,"type":"skill","basis":"reported","at":"2026-12-30T22:10:00Z","received_at":"2026-12-30T22:11:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"cuda-review"},
+  "e15":{"seq":15,"type":"milestone","basis":"reported","at":"2026-12-30T22:30:00Z","received_at":"2026-12-30T22:30:00Z","agent":"worker-a","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"blocked","summary":null},
+  "e16":{"seq":16,"type":"experiment","basis":"reported","at":"2026-12-31T08:05:00Z","received_at":"2026-12-31T08:05:00Z","agent":"watcher","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"succeeded","summary":"Loss 0.31"},
+  "e17":{"seq":17,"type":"assessment","basis":"reported","at":"2026-12-31T08:10:00Z","received_at":"2026-12-31T08:10:00Z","agent":"lead","role":"coordinator","run":null,"thread":"stabilize","subject":null,"state":null,"summary":"AdamW conflicts with keeping SGD"},
+  "e18":{"seq":18,"type":"briefing","basis":"reported","at":"2026-12-31T08:12:00Z","received_at":"2026-12-31T08:12:00Z","agent":"lead","role":"coordinator","run":null,"thread":null,"subject":null,"state":null,"summary":"Benchmarking waits on the FFT kernel. Check the optimizer change."},
+  "e19":{"seq":19,"type":"thread","basis":"reported","at":"2026-12-31T08:20:00Z","received_at":"2026-12-31T08:20:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"waiting","summary":"Fix odd sizes first, or benchmark even sizes only?"}
  }
 }
 ```
@@ -394,7 +396,7 @@ All linked worktrees of a repository are one project with one store. Separate cl
 - **Runs** belong to the worktree where they started. Comparing or finishing a run always uses that worktree, wherever the command or server was started.
 - **Reported files** belong to the run's worktree if the report names a run, otherwise to the worktree the CLI ran in. A coordinator working elsewhere should name the run or use `-C`.
 - **The same path in two worktrees** is two pieces of evidence. Item versions include the worktree name. Target reviews approve content, so identical text in another worktree is covered and different text is not.
-- **Tree digest and `changes.files`** cover the main worktree, the one serving the page, and any other named in a record. A worktree first seen after the visit has no earlier tree to compare, so it is compared with the start snapshot of its first run.
+- **Tree digest and `changes.files`** cover the main worktree, the one serving the page, and any other named in a record or in the last visit. A worktree first seen after the visit has no earlier tree to compare, so it is compared with the start snapshot of its first run.
 - **Removed worktrees** keep their history. Finished runs still show frozen evidence. Unfinished runs and live comparisons become `unknown`, not "deleted".
 - **Default run.** `show` and `/data` without a run ID pick the latest run of the current worktree, as they do today.
 

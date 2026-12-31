@@ -195,6 +195,9 @@ def fold(records, runs=()):
         body = record["body"]
         if body["type"] in ENTITIES:
             patch(state[body["type"]], record)
+    for experiment in state["experiment"].values():
+        origin = (experiment["launched_from"] or "").removeprefix("run:")
+        experiment["thread"] = experiment["thread"] or run_threads.get(origin)
     for thread in state["thread"].values():
         thread["contributors"], thread["last_update"] = set(), None
         if thread["question"] and not thread["waiting_on"]:
@@ -237,12 +240,16 @@ def patch(entities, record):
     event, at = "event:" + record["id"], shown_at(record)
     if body.get("state") not in (None, "blocked") and "blocked_by" in fields:
         entity["blocked_by"] = []
+    if kind == "thread" and body.get("state") == "done":
+        entity["question"] = entity["waiting_on"] = None
     for field in fields & body.keys():
         value = body[field]
+        if field == "question" and value and value == entity[field]:
+            continue  # Repeating a question does not ask a new one.
         if field == "workstreams":
-            value = list(dict.fromkeys(entity[field] + value)) if value else []
+            value = list(dict.fromkeys(entity[field] + (value or []))) if value is not None else []
         elif field == "blocked_by":
-            merged = {b["ref"]: b for b in entity[field] + value} if value else {}
+            merged = {b["ref"]: b for b in entity[field] + value} if value is not None else {}
             value = list(merged.values())
         elif field in entity["set_at"]:
             late = moment(at) < moment(entity["set_at"][field])

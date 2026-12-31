@@ -239,6 +239,7 @@ class StorageTest(unittest.TestCase):
         for body in (
             event("thread", thread="t", workstreams=["a"], question="Which?"),
             event("thread", thread="t", workstreams=["b"]),
+            event("thread", thread="t", workstreams=[]),
             event("milestone", milestone="m", state="blocked", blocked_by=[block]),
         ):
             board.record(body)
@@ -252,6 +253,16 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(state["thread"]["t"]["workstreams"], ["b"])
         self.assertIsNone(state["thread"]["t"]["waiting_on"])
         self.assertEqual(state["milestone"]["m"]["blocked_by"], [])
+
+    def test_experiment_takes_the_thread_of_its_run(self):
+        board = Board(self.root)
+        run = board.start("Train", thread="t")
+        board.record(event("thread", thread="t"))
+        board.record(event("experiment", experiment="e", launched_from="run:" + run))
+        board.record(event("experiment", "watcher", experiment="e", state="failed"))
+        state = fold(board.records(), board.runs())
+        self.assertEqual(state["experiment"]["e"]["thread"], "t")
+        self.assertEqual(state["thread"]["t"]["contributors"], ["watcher", "worker"])
 
     def test_run_page_reads_project_events(self):
         board = Board(self.root)

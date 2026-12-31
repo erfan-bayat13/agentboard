@@ -300,11 +300,12 @@ class Board:
 
     def trees(self):
         """Live files of every covered worktree that still exists."""
+        visit = self.last_visit()
         with self.connect() as db:
             names = {r[0] for r in db.execute(
                 "SELECT worktree FROM runs UNION SELECT worktree FROM records"
             )}  # fmt: skip
-        roots = {n: self.root_of(n) for n in sorted(names | {"main", self.worktree})}
+        roots = {n: self.root_of(n) for n in sorted(names | {"main", self.worktree, *(visit or {}).get("trees", ())})}
         return {name: snapshot(root) for name, root in roots.items() if root}
 
     def evidence(self, trees):
