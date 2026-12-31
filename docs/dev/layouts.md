@@ -66,7 +66,7 @@ These are the nine headlines. The full list has 15 records, because it includes 
 │  > attention-kernel     waiting 21:40   CUDA kernel, Benchmarking   question open                  │
 │  > shard-gen            active 23:30    Data generation             tokens unknown                 │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ (5) EVIDENCE   Tests 1 weak, 1 failing   Skills 1 loaded after edit   Tokens 35,860 + unknown  >   │
+│ (5) EVIDENCE   Tests 1 of 2 failing      Skills 1 loaded after edit   Tokens 35,860 + unknown  >   │
 └────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -182,8 +182,7 @@ Opened by *Compare* in A. In B it is the right-hand side.
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ TESTS BY BEHAVIOR                                                                                  │
 │  Kernel matches CPU reference    failing: 1 of 3 cases                                [rep]        │
-│  Optimizer is SGD (REQ-01)       no linked test                                                    │
-│  Training runs                   weak: checks only that train is callable             [rep]        │
+│  1 smoke test passed             not linked to a behavior                             [rep]        │
 │  Assertions changed after a failure: unknown                                                       │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ SKILLS                                                                                             │

@@ -256,7 +256,12 @@ The exact edit time is not known, only the first record that shows the change. T
 
 Timing is always `inferred`, because the skill access itself is still an agent's report. `loads` counts observed accesses and stays unknown until an adapter can see them. It must not be filled from reports.
 
-**Tests.** `coverage` stays unknown without a measurement. A pass without `behaviors` is shown as "not linked to a behavior". Changed test files are observed. Whether an assertion changed *after a failure* needs a reported failure with an earlier `seq` than the change, otherwise it is unknown.
+**Tests.** `coverage` stays unknown without a measurement. A pass without `behaviors` is shown as "not linked to a behavior". The board never calls a test weak.
+
+- `reports[]`: `event`, `summary`, `outcome` (claim), `tests`, `behaviors`, `files` (`worktree`, `path`, `hash` at receipt), `thread`, `run`, `at`, `agent`, `basis`.
+- `changed_files[]`, one per run and test file: `run`, `worktree`, `path`, `status`, `assertions_changed` (claim), `after_failure` (claim), `basis`.
+- `assertions_changed` compares assertions in the run's baseline and current file, ignoring position and formatting. It is unknown for added, deleted, non-Python or unreadable files. A test written and weakened within the same run cannot be detected.
+- `after_failure` is `true` or unknown, never `false`. It needs a reported failure citing the file, then a sighting of the unchanged file at or after that failure, then the change. "Assertions changed after a failure" requires both claims to be `true`, and never implies a motive.
 
 **Tokens.** Values are deltas. Each grouping sums to the total, with a `null` key for unattributed usage. A thread with no usage event has `null`. A reported `0` stays `0`. Totals are a lower bound, since silent agents cannot be counted.
 
