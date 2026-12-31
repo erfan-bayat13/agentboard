@@ -52,6 +52,7 @@ LINKS |= {
     "/overview/overview.js": OVERVIEW, "/pages/charts.js": CHARTS, "/pages/findings.js": FINDINGS,
 }  # fmt: skip
 LINKS["/pages/watch.js"] = module("pages/watch.js", LINKS)
+LINKS["/pages/impact.js"] = module("pages/impact.js", LINKS)
 PAGES = ("decisions", "code", "tests", "skills", "usage")
 MODULES = [OVERVIEW, *(module(f"pages/{name}.js", LINKS) for name in PAGES)]
 

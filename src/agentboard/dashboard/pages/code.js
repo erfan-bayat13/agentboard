@@ -3,6 +3,7 @@ import {compiled, escape, named} from '/shared.js';
 import {place} from '/overview/overview.js';
 import {count, number} from '/pages/charts.js';
 import {click, findings} from '/pages/findings.js';
+import * as impact from '/pages/impact.js';
 import * as watch from '/pages/watch.js';
 
 const folder = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Top folder';
@@ -60,9 +61,12 @@ export function render(root, project, actions) {
     <section><h3>Worth a look</h3>${findings(project, false, files.length ? 'The rules found nothing to point out. They check Python structure, dependencies and silenced checkers, not whether the code is right.' : 'No changes to check.')}
       ${project.items.some(item => item.kind === 'finding' && !item.about_tests) ? '<p class="fine">Found by fixed rules, without a language model. Each one may be on purpose.</p>' : ''}</section>
     ${watch.section(root, project, actions)}
+    ${impact.section(project)}
     ${files.length ? `<section><h3>What changed</h3>${[...groups].map(([name, entries]) => `<div class="folder"><h4>${escape(name)}</h4><ul class="files">${entries.map(file => row(file, most, project)).join('')}</ul></div>`).join('')}
       ${files.some(file => compiled(file.path) && file.functions?.length) ? '<p class="fine">Functions and kernels in C, C++ and CUDA were found without a compiler, so their names are approximate. They say nothing about performance.</p>' : ''}</section>` : ''}</div>`;
-  root.onclick = event => watch.click(event) || click(event, project, actions);
+  root.onclick = event => watch.click(event) || impact.click(event, root) || click(event, project, actions);
+  root.onchange = event => impact.change(event, root, project, actions);
   root.onsubmit = watch.submit;
   root.oninput = watch.input;
+  return impact.load(root, project, actions);
 }

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import intent, overview, watchlist
+from . import impact, intent, overview, watchlist
 from .board import encode
 from .history import Conflict, answers, check_seen, hashes
 from .repository import snapshot
@@ -26,7 +26,7 @@ ASSETS = {
             "fonts/archivo.woff2",
             "review/review.css", "review/review.js",
             "pages/pages.css", "pages/charts.js", "pages/findings.js",
-            "pages/decisions.js", "pages/code.js", "pages/watch.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
+            "pages/decisions.js", "pages/code.js", "pages/watch.js", "pages/impact.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
         )
     },
 }  # fmt: skip
@@ -78,6 +78,20 @@ class Api:
         if not file:
             raise ValueError("This file has no uncommitted change")
         return file
+
+    def impact(self, run):
+        """What one run touched, or the work since the last commit without a run."""
+        records, runs = self.board.records(), self.board.runs()
+        row = next((r for r in runs if r["id"] == run), None)
+        if run and not row:
+            raise ValueError("Unknown run")
+        worktree = row["worktree"] if row else self.board.worktree
+        root = self.board.root_of(worktree)
+        trees = {worktree: snapshot(root)} if root else {}
+        proof = self.board.evidence(trees)[run] if row else self.board.uncommitted(trees)
+        if proof is None:
+            raise ValueError("The worktree cannot be read")
+        return impact.build(row, proof, records, runs)
 
     def files(self):
         """Paths of the readable text files Git can see in the served worktree."""
@@ -338,6 +352,8 @@ def make_server(board, port, demo_mode=False):
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 target = text_field(values, "target")
                 self.send_json(api.code(target, text_field(values, "worktree")))
+            elif route == "/impact":
+                self.send_json(api.impact(parse_qs(query).get("run", [None])[-1]))
             elif route == "/files":
                 self.send_json(api.files())
             elif route == "/file":

@@ -278,6 +278,7 @@ const actions = {
   decide: body => save('/intent', body, 'Decision saved.', submitted),
   propose: body => save('/intent', body, 'Proposal saved.', submitted),
   watch: (body, done) => save('/watch', body, done, submitted),
+  impact: run => call('/impact' + (run ? '?' + new URLSearchParams({run}) : '')),
   files: () => call('/files'),
   file: path => call('/file?' + new URLSearchParams({path})),
   markSeen: () => save('/visit', {seq: project?.as_of.seq, tree: project?.as_of.tree}, 'Marked as seen.'),

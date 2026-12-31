@@ -88,6 +88,18 @@
 .watch [data-line]::before{content:attr(data-line);display:inline-block;min-width:3.5ch;margin-right:1.5ch;text-align:right;color:#5b5f7d}
 .watch pre{margin-top:8px}
 
+/* What a change touches */
+.touches label{margin-bottom:12px;white-space:nowrap}
+.touches select{flex:0 1 560px;min-width:0}
+.touches dl{display:grid;grid-template-columns:150px minmax(0,1fr);margin:0}
+.touches :is(dt,dd){margin:0;padding:10px 0;border-top:1px solid #e3e5ef}
+.touches dt{color:#5b5f7d}
+.touches :is(dt,li) small{display:block}
+.touches li{padding:2px 0}
+.touches dd p{margin:0!important}
+.touches details{margin:4px 0 0}
+@media(max-width:850px){.touches dl{grid-template-columns:minmax(0,1fr)}.touches dt{padding-bottom:0}.touches dd{border:0;padding-top:2px}}
+
 /* Tests */
 .page .latest{border-left:4px solid #a3a7c2;padding:2px 0 2px 20px}
 .page .latest.passed{border-color:#2f9e6e}

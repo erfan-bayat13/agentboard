@@ -316,6 +316,20 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 
 **Age.** Send times and let the UI show ages. `overdue` is inferred only for a `running` experiment past its `expected_end`. A silent experiment is never assumed to have finished.
 
+### Impact
+
+`GET /impact` follows one task from its workstream to the code. The Code page asks for it only when that page is shown. Every link has a basis.
+
+- `run`, `task`, `thread`, `workstreams`, `worktree`, and `basis` for the thread and workstreams: `reported`, or `unknown` without a thread. `compared` is `false` if the worktree of the run is gone. Then nothing is known about its files.
+- `files[]`: `path`, `status`, `functions`, `kernels`, `basis` (`observed`) and `functions_basis`: `observed` for Python, `inferred` for C, C++ and CUDA, `unknown` if `functions` is `null`.
+- `tests[]`, newest first: `event`, `outcome`, `summary`, `command`, `basis`, `current` (whether the files are still the ones tested), `missed` and `files`. `missed` counts, per changed file, the lines that a coverage report says were not reached. It is `null` without a report. A changed file that is not in `missed` may not have been measured, so this never says that a file was covered.
+- `decisions[]`, newest first: `item`, `kind`, `summary`, `basis` and `files`, the changed files that the report names.
+- `watched[]`: watched code in the changed files, with `target`, `path`, `selector`, `basis` and `changed`, which compares it with the start of the run. `null` means unknown.
+- `affected[]`: other files with `path`, `changed`, `basis` (always `inferred`) and `links[]`. A link has `how`, `of`, `names` and `places`. `how` is `imports` for a Python import, `includes` for an `#include`, and `mentions` for a C, C++ or CUDA file that uses the name of a changed function outside comments and strings. `of` is the changed file and `names` are the changed functions that the file mentions. `places` counts the files in the repository the statement could mean, because import paths and include folders are unknown. Only direct links are listed.
+- `unknown`: `unread` counts files that could not be read or parsed, `shared` lists function names that several files define, so mentions of them are not listed, and `other` counts changed files in other languages or formats. It is `null` if nothing was compared.
+
+A file in `affected` can be unaffected. A file that is missing from it can still be affected, for example through a dynamic import.
+
 ## Example
 
 A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shortened. Records 1–7 precede the visit.
@@ -519,6 +533,7 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | `GET /data?<run>` | existing | Items also have `version`, `review` as in `/project` and `answers` |
 | `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
+| `GET /impact?run=<id>` | a run, or nothing for the work since the last commit | What one task touched and what may be affected, see [Impact](#impact). Separate because it reads the import and include statements of the repository. Never changes stored state |
 | `GET /files` | none | Paths of the text files Git can see in the served worktree |
 | `GET /file?path=<path>` | one of those paths | `worktree`, `path`, `lines`, `functions` (`name`, `start`, `end`, `kind`, `hash`) and `left_out`. `functions` is `null` unless the file is Python that parses, or C, C++ or CUDA whose structure is clear. `kind` is `function`, `kernel`, or `block` for a macro with a body, such as `TEST(Suite, Name)`. `left_out` names definitions that occur twice with the same parameters, for example in two branches of a condition. Refuses ignored files, links, binaries, files over the snapshot limit and paths outside the worktree |
 | `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `seen`. `run` with an `item` compares with that run, as the Runs page does | 409 if the evidence changed or another answer was saved |
