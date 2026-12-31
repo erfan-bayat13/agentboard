@@ -38,6 +38,8 @@ Each run stores the text of tracked files and non-ignored untracked files, once 
 
 **Files that look like secrets.** The text of `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, SSH keys such as `id_rsa`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*.json`, `secrets.*` and similar names is never stored. AgentBoard keeps the path, the file mode and a keyed hash, so you still see that the file changed. Templates such as `.env.example` are stored normally. The key is in the same database, so someone who can read the database can still test guesses for a short secret.
 
+**Files tools write.** Untracked caches such as `__pycache__`, `.pytest_cache` and `.DS_Store` never count as changes, even without a `.gitignore`.
+
 **Files you choose.** Put a `.agentboardignore` in the repository root to leave files out of snapshots entirely. The dashboard and the commands say how many files are left out.
 
 | Pattern | Leaves out |

@@ -436,5 +436,26 @@ class FileViewerTest(unittest.TestCase):
                     api.watch(dict(target="t", path=name, selector=dict(kind="file")))
 
 
+class GeneratedTest(unittest.TestCase):
+    def test_caches_are_no_changes_unless_tracked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            subprocess.check_call(["git", "init", "-q", str(root)])
+            (root / "a.py").write_text("x = 1\n")
+            (root / "__pycache__").mkdir()
+            tracked, fresh = root / "__pycache__/kept.pyc", root / "__pycache__/a.pyc"
+            tracked.write_bytes(b"1")
+            subprocess.check_call(["git", "-C", str(root), "add", "-f", "a.py", "__pycache__/kept.pyc"])
+            board = Board(root)
+            run = board.start("Tune", ["a.py"])
+            fresh.write_bytes(b"1")
+            (root / ".DS_Store").write_bytes(b"1")
+            (root / "a.py").write_text("x = 2\n")
+            self.assertEqual([f["path"] for f in board.read(run)["files"]], ["a.py"])
+            tracked.write_bytes(b"2")
+            changed = [f["path"] for f in board.read(run)["files"]]
+            self.assertEqual(changed, ["__pycache__/kept.pyc", "a.py"])
+
+
 if __name__ == "__main__":
     unittest.main()

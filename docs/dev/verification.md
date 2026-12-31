@@ -125,6 +125,23 @@ Open the same item in two tabs. Accept in one, dismiss in the other. The second 
 
 ## Regression tests
 
+## Live provider check · 2026-12-31
+
+Two separate Claude Code 2.1.358 sessions (Haiku 5.5, `claude -p`) worked in a disposable repository that `agentboard setup` had connected. The first started a task on the thread `stats-work` and left it open. The second was told only to find and continue open work.
+
+| Step | Claude Code | Codex |
+| --- | --- | --- |
+| Setup and undo | Observed. Undo left only the agents' work | Blocked, Codex is not installed here |
+| Thread handoff | Observed. The second session continued and finished the same run | Blocked |
+| Skill load | Observed by the hook, before the edits | Blocked |
+| Edits | Observed by the hook | Blocked |
+| Tests | Observed through `agentboard test`, in both sessions | Blocked |
+| Decisions | Reported by the agent, one per session | Blocked |
+| Tokens | Unavailable. No session reported them, and `claude -p` has no status line | Blocked |
+| Duplicate events | None. An earlier trial recorded a skill twice, so the instructions now say when not to report it | Blocked |
+
+The trial also showed that untracked Python caches counted as changes. They no longer do. A skill loaded before `agentboard start` belongs to no run.
+
 `tests/integration/test_return.py` covers what no earlier test did, through real processes and HTTP: a night away with a restart, and unusual names without a commit. Three tests marked as expected failures reproduce Q1-1 and Q1-2. When a fix lands, remove the mark.
 
 The whole suite passes on `0fa6e47` with these tests added: 126 tests, 3 expected failures. It also passed at the end in the shared checkout with the unfinished redesign: 127 tests, 3 expected failures. An earlier run there had 6 failures while the redesign was being written.

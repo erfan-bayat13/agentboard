@@ -37,7 +37,8 @@ without these reports, so never stop your work because a command failed.
   weaken a test or leave the scope. Cite requirements as "requirement:REQ-01@1".
 - Run tests through `agentboard test`, so the result is measured and not only claimed.
 - Ask with `agentboard event thread --thread ID --state waiting --json '{"question": "..."}'`.
-- Report a skill when you load it, before you edit. Skip this if `agentboard hook` is set up.
+- Report a skill when you load it, before you edit. Do not report skills in Claude Code if
+  `.claude/settings.json` runs `agentboard hook`, because the hook already records them.
 - `agentboard project` prints the current state, `agentboard event --help` every field."""
 
 

@@ -21,6 +21,10 @@ MANIFESTS = {
 }
 MAX_TEXT = 256 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
+# Files tools write by themselves. They count only if Git tracks them. Otherwise running a
+# test would look like a change, in a project without a complete .gitignore.
+GENERATED = ("__pycache__/", "*.py[co]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", ".DS_Store")
+UNTRACKED = ["--others", "--exclude-standard", *("--exclude=" + name for name in GENERATED)]
 NO_KEY = secrets.token_bytes(32)  # without a store, hashes of secrets fit this process only
 
 
@@ -47,7 +51,7 @@ def ignore_rules(root):
 def visible(root):
     """The paths Git tracks or would track, as bytes."""
     command = ["git", "-c", "core.fsmonitor=false", "ls-files", "-z"]
-    command += ["--cached", "--others", "--exclude-standard"]
+    command += ["--cached", *UNTRACKED]
     return list(filter(None, subprocess.check_output(command, cwd=root).split(b"\0")))
 
 
@@ -126,7 +130,7 @@ def last_commit(root, tree, key=NO_KEY):
     changed = git("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", "HEAD")
     if changed.returncode:  # No commit yet, so everything is new.
         return {}
-    added = git("ls-files", "-z", "--others", "--exclude-standard").stdout
+    added = git("ls-files", "-z", *UNTRACKED).stdout
     result, remaining = dict(tree), MAX_TOTAL
     for name in filter(None, added.split(b"\0")):
         result.pop(os.fsdecode(name), None)
