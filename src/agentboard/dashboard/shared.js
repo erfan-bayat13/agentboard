@@ -17,6 +17,11 @@ export function when(value, plain = false) {
   return `<time datetime="${at.toISOString()}" data-full="${escape(full)}" tabindex="0">${escape(short)}</time>`;
 }
 
+// A function as it is written in the interface. A label with its parameters stays as it is.
+export const named = (name, kernels = []) => (kernels.includes(name) ? 'kernel ' : '') + name + (name.includes('(') ? '' : '()');
+// Files whose functions are found without a compiler. Keep in step with cfamily.py.
+export const compiled = path => /\.(c|cc|cpp|cxx|h|hpp|cu|cuh)$/i.test(path);
+
 const words = {observed: 'observed', reported: 'reported', inferred: 'inferred', human: 'your decision'};
 export const basis = value => Object.hasOwn(words, value ?? '') ? words[value] : 'unknown';
 

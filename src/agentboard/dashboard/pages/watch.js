@@ -1,5 +1,5 @@
 // Code you watch: the selections, their state, and choosing a function or lines.
-import {escape} from '/shared.js';
+import {compiled, escape} from '/shared.js';
 import {place} from '/overview/overview.js';
 
 let context, project, actions; // the page drawn last
@@ -14,9 +14,10 @@ export function standing(entry) {
   const {review: {state, freshness}, status, selector, version, needs_you: open} = entry, lines = selector.kind === 'lines';
   const since = freshness === 'none' || state === 'pending' ? 'since you selected it' : 'since your review';
   const asked = freshness === 'current' && state === 'revision requested' ? ' You asked for a change.' : '';
+  if (entry.places && !lines) return {tone: 'wait', again: true, text: `Ambiguous. The file now has ${entry.places} functions that fit this name, so none of them is followed.`};
   if (entry.places) return {tone: 'wait', again: true, text: `Ambiguous. The text you selected is now in ${entry.places} places, so none of them is followed.`};
   if (status === 'missing') return {tone: 'wait', again: true, text: version === 'missing' ? 'Gone. The file no longer exists.' : `Gone. ${lines ? 'The file is now shorter than these lines.' : 'The file no longer has this function.'}`};
-  if (status === 'unavailable') return {tone: 'wait', again: false, text: 'Unknown. The code cannot be read, or the file does not parse.'};
+  if (status === 'unavailable') return {tone: 'wait', again: false, text: 'Unknown. The code cannot be read, or the structure of the file is unclear.'};
   if (freshness === 'unknown') return {tone: 'wait', again: false, text: 'Unknown whether it changed since your review.'};
   if (status === 'moved') return {tone: 'none', again: true, text: `Moved to ${range(entry)}. The text is the same.${asked}`};
   if (open) return {tone: 'wait', again: lines, text: `Changed ${since}.${lines ? ' Select it again if these lines now show other code.' : ''}`};
@@ -32,14 +33,17 @@ function row(entry) {
 
 function chooser() {
   const {path = '', source, replaces, problem} = picker, old = replaces && project.targets.find(entry => entry.id === replaces);
-  const functions = source?.functions, python = /\.pyi?$/.test(path);
+  const functions = source?.functions, python = /\.pyi?$/.test(path), scanned = compiled(path), kernels = functions?.some(entry => entry.kind === 'kernel');
   return `${old ? `<p>Choose the code that should replace ${escape(place(old))}.</p>` : ''}
     <form data-watch="file"><label class="grow">File <input name="path" list="watch-files" value="${escape(path)}" autocomplete="off" required></label><datalist id="watch-files"></datalist><button>Show code</button></form>
     <p class="warn" role="alert" data-problem>${escape(problem)}</p>
     ${source ? `<h4 tabindex="-1">${escape(source.path)}</h4>
-    ${functions?.length ? `<form data-watch="function"><label class="grow">Function <select name="name" required><option value="">Choose a function</option>${functions.map(({name, start, end}) =>
-      `<option value="${escape(name)}">${escape(name)}, ${range({start, end})}</option>`).join('')}</select></label><button>Watch function</button></form>`
-      : python ? `<p class="fine">${functions ? 'This file has no functions.' : 'This file does not parse as Python.'} You can still watch lines.</p>` : ''}
+    ${functions?.length ? `<form data-watch="function"><label class="grow">${kernels ? 'Function or kernel' : 'Function'} <select name="name" required><option value="">Choose a ${kernels ? 'function or kernel' : 'function'}</option>${functions.map(({name, start, end, kind}) =>
+      `<option value="${escape(name)}">${kind === 'kernel' ? 'Kernel ' : ''}${escape(name)}, ${range({start, end})}</option>`).join('')}</select></label><button>Watch ${kernels ? 'this code' : 'function'}</button></form>`
+      : python ? `<p class="fine">${functions ? 'This file has no functions.' : 'This file does not parse as Python.'} You can still watch lines.</p>`
+      : scanned ? `<p class="fine">${functions ? 'No function bodies were found in this file.' : 'Could not read this file’s structure, so no functions are offered.'} You can still watch lines.</p>` : ''}
+    ${scanned && functions?.length ? '<p class="fine">Names and line ranges were read without a compiler, so they are approximate. They say nothing about performance.</p>' : ''}
+    ${source.repeated?.length ? `<p class="fine">Left out, because each is defined more than once here: ${escape(source.repeated.join(', '))}. You can still watch their lines.</p>` : ''}
     ${source.lines.length ? `<form data-watch="lines"><label>First line <input type="number" name="start" min="1" max="${source.lines.length}" required></label><label>Last line <input type="number" name="end" min="1" max="${source.lines.length}" required></label><button>Watch lines</button></form>
     <p class="fine">You can also click the first and the last line.</p>
     <pre tabindex="0" role="region" aria-label="Code in ${escape(source.path)}">${source.lines.map((line, index) => `<span data-line="${index + 1}">${escape(line)}</span>`).join('')}</pre>` : '<p class="fine">This file is empty.</p>'}

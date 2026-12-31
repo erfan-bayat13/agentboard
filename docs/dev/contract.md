@@ -174,12 +174,13 @@ There is no "on track" value (AB-015), because the absence of reported problems 
 
 ### Critical code
 
-Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `answers`, `needs_you`, `basis`, `sources`, `start`, `end` and `places`. `start` and `end` are the current lines, or `null`. `places` counts the matches when a line block is ambiguous, otherwise it is `null`. `selected_version` is the version recorded when the user selected the code.
+Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `answers`, `needs_you`, `basis`, `sources`, `start`, `end` and `places`. `start` and `end` are the current lines, or `null`. `places` counts the matches when a line block or the name of a function is ambiguous, otherwise it is `null`. `selected_version` is the version recorded when the user selected the code.
 
 Every change to selected code needs you, including code never reviewed (AB-010). `needs_you` is therefore true when `version` differs from the last reviewed version, or from `selected_version` if there is no review. Unchanged code does not need you.
 
 - **Deleted or unreadable code** needs you once. Its `version` starts with `missing` or `unavailable`, so it can be reviewed like any other change, and the next change alerts again.
 - **Line ranges** are found again after they move, using the text last accepted in that worktree or else the selected text. If the text matches several places the target is `unavailable` with `places` set, and none of them is followed. A new selection must be unique in its file. Otherwise its copy would be followed without a word once the selected lines are deleted.
+- **Functions in C, C++ and CUDA** are found by a scanner without a compiler, so names and lines are approximate. A name that occurs once stands alone. An overload is named with its parameters, such as `blur(float *a, int n)`. If a name later fits several functions, the target is `unavailable` with `places` set. If the structure of the file is not clear, it is `unavailable`. The scanner never guesses.
 - **Selecting again** makes a new target that replaces the old one, so reviews of the old text cannot apply to it.
 - **Stopping and undo.** Watching a stopped target again without a `path` restores the original selection, its baseline and its reviews. A change made in between still needs you.
 - **Worktrees.** Code is selected in the worktree the page serves. A target is listed where it was selected, and in other worktrees when it needs you there. A worktree that never had the file raises no alert. If the worktree where it was selected was removed, the target is followed in `main`.
@@ -217,7 +218,7 @@ The response contains no source text or diffs. That keeps it small and limits ho
 | `events[].tokens`, `summary` | `phase` is `null`. The old summary is a label, not a known phase |
 | skill event `summary` | `skill` name |
 | test event `summary` | Summary text. `outcome` is `null` because "1 smoke test passed" is prose |
-| `files`, `functions`, `diff` | Remain in `/data` |
+| `files`, `functions`, `diff` | Remain in `/data`. `kernels` lists the names in `functions` that are CUDA kernels |
 
 The run's task is not converted into a requirement. Someone must propose it and the human must accept it (AB-005).
 
@@ -351,6 +352,20 @@ Each mismatch is also an item of kind `finding` with `rule` `project-rule`, one 
 
 **Age.** Send times and let the UI show ages. `overdue` is inferred only for a `running` experiment past its `expected_end`. A silent experiment is never assumed to have finished.
 
+### Impact
+
+`GET /impact` follows one task from its workstream to the code. The Code page asks for it only when that page is shown. Every link has a basis.
+
+- `run`, `task`, `thread`, `workstreams`, `worktree`, and `basis` for the thread and workstreams: `reported`, or `unknown` without a thread. `compared` is `false` if the worktree of the run is gone. Then nothing is known about its files.
+- `files[]`: `path`, `status`, `functions`, `kernels`, `basis` (`observed`) and `functions_basis`: `observed` for Python, `inferred` for C, C++ and CUDA, `unknown` if `functions` is `null`.
+- `tests[]`, newest first: `event`, `outcome`, `summary`, `command`, `basis`, `current` (whether the files are still the ones tested), `missed` and `files`. `missed` counts, per changed file, the lines that a coverage report says were not reached. It is `null` without a report. A changed file that is not in `missed` may not have been measured, so this never says that a file was covered.
+- `decisions[]`, newest first: `item`, `kind`, `summary`, `basis` and `files`, the changed files that the report names.
+- `watched[]`: watched code in the changed files, with `target`, `path`, `selector`, `basis` and `changed`, which compares it with the start of the run. `null` means unknown.
+- `affected[]`: other files with `path`, `changed`, `basis` (always `inferred`) and `links[]`. A link has `how`, `of`, `names` and `places`. `how` is `imports` for a Python import, `includes` for an `#include`, and `mentions` for a C, C++ or CUDA file that uses the name of a changed function outside comments and strings. `of` is the changed file and `names` are the changed functions that the file mentions. `places` counts the files in the repository the statement could mean, because import paths and include folders are unknown. Only direct links are listed.
+- `unknown`: `unread` counts files that could not be read or parsed, `shared` lists function names that several files define, so mentions of them are not listed, and `other` counts changed files in other languages or formats. It is `null` if nothing was compared.
+
+A file in `affected` can be unaffected. A file that is missing from it can still be affected, for example through a dynamic import.
+
 ## Example
 
 A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shortened. Records 1–7 precede the visit.
@@ -451,8 +466,8 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  "available_skills":[],
  "tests":{"reports":[],"changed_files":[],"coverage":{"value":null,"basis":"unknown","sources":[]},"measured":[],"suite":{"worktree":"main","files":[]},"changes":[]},
  "code":{"files":[
-  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":null,"tags":[],"note":null,"worktree":"fft","run":"0f1e2d3c4b5a"},
-  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"tags":[],"note":null,"worktree":"main","run":"a1b2c3d4e5f6"}
+  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":["fft"],"kernels":["fft"],"tags":[],"note":null,"worktree":"fft","run":"0f1e2d3c4b5a"},
+  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"kernels":[],"tags":[],"note":null,"worktree":"main","run":"a1b2c3d4e5f6"}
  ],"since_commit":false,"left_out":[]},
  "tokens":{
   "total":{"value":8160,"basis":"reported","sources":["event:e10"]},
@@ -555,8 +570,9 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | `GET /data?<run>` | existing | Items also have `version`, `review` as in `/project` and `answers` |
 | `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
+| `GET /impact?run=<id>` | a run, or nothing for the work since the last commit | What one task touched and what may be affected, see [Impact](#impact). Separate because it reads the import and include statements of the repository. Never changes stored state |
 | `GET /files` | none | Paths of the text files Git can see in the served worktree |
-| `GET /file?path=<path>` | one of those paths | `worktree`, `path`, `lines` and `functions` (`name`, `start`, `end`, `hash`), which is `null` unless the file is Python that parses. Refuses ignored files, links, binaries, files over the snapshot limit and paths outside the worktree |
+| `GET /file?path=<path>` | one of those paths | `worktree`, `path`, `lines`, `functions` (`name`, `start`, `end`, `kind`, `hash`) and `repeated`. `functions` is `null` unless the file is Python that parses, or C, C++ or CUDA whose structure is clear. `kind` is `function`, `kernel`, or `block` for a macro with a body, such as `TEST(Suite, Name)`. `repeated` names definitions that occur twice with the same parameters, for example in two branches of a condition. Refuses ignored files, links, binaries, files over the snapshot limit and paths outside the worktree |
 | `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `seen`. `run` with an `item` compares with that run, as the Runs page does | 409 if the evidence changed or another answer was saved |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |
 | `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose, with `new: true` for a new ID. Proposing never accepts | 409 if `base_version` is outdated, or if a `new` ID was ever proposed. 400 if the text is blank or longer than 1,600 characters |

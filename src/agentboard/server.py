@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import intent, overview, watchlist
+from . import impact, intent, overview, watchlist
 from .board import encode
 from .history import Conflict, answers, check_seen, hashes
 from .privacy import secret
@@ -26,7 +26,7 @@ ASSETS = {
             "fonts/archivo.woff2",
             "review/review.css", "review/review.js",
             "pages/pages.css", "pages/charts.js", "pages/findings.js",
-            "pages/decisions.js", "pages/code.js", "pages/watch.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
+            "pages/decisions.js", "pages/code.js", "pages/watch.js", "pages/impact.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
         )
     },
 }  # fmt: skip
@@ -79,6 +79,20 @@ class Api:
             raise ValueError("This file has no uncommitted change")
         return file
 
+    def impact(self, run):
+        """What one run touched, or the work since the last commit without a run."""
+        records, runs = self.board.records(), self.board.runs()
+        row = next((r for r in runs if r["id"] == run), None)
+        if run and not row:
+            raise ValueError("Unknown run")
+        worktree = row["worktree"] if row else self.board.worktree
+        root = self.board.root_of(worktree)
+        trees = {worktree: self.board.snapshot(root)} if root else {}
+        proof = self.board.evidence(trees)[run] if row else self.board.uncommitted(trees)
+        if proof is None:
+            raise ValueError("The worktree cannot be read")
+        return impact.build(row, proof, records, runs)
+
     def files(self):
         """Paths of the readable text files Git can see in the served worktree."""
         root = self.board.root_of(self.board.worktree)
@@ -94,7 +108,7 @@ class Api:
             raise ValueError("This file is binary, a link or too large to show")
         return dict(
             worktree=self.board.worktree, path=path, lines=watchlist.split_lines(text),
-            functions=watchlist.functions(text, path),
+            functions=watchlist.functions(text, path), repeated=watchlist.repeated(text, path),
         )  # fmt: skip
 
     def visible(self, path):
@@ -340,6 +354,8 @@ def make_server(board, port, demo_mode=False):
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 target = text_field(values, "target")
                 self.send_json(api.code(target, text_field(values, "worktree")))
+            elif route == "/impact":
+                self.send_json(api.impact(parse_qs(query).get("run", [None])[-1]))
             elif route == "/files":
                 self.send_json(api.files())
             elif route == "/file":

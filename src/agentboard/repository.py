@@ -9,6 +9,7 @@ import stat
 import subprocess
 from pathlib import Path
 
+from . import cfamily
 from .privacy import IGNORE, NOT_STORED, UNREADABLE, composed, keyed, left_out, rules, secret
 
 MANIFESTS = {
@@ -230,6 +231,7 @@ def changes(before, after, scope, removed=None):
             status="added" if not old else "deleted" if not new else "modified",
             diff=None,
             functions=None,
+            kernels=[],
             added=None,
             removed=None,
             note=None,
@@ -256,4 +258,6 @@ def changes(before, after, scope, removed=None):
                 file["functions"] = sorted(
                     k for k in left.keys() | right.keys() if left.get(k) != right.get(k)
                 )
+        elif cfamily.handles(path) and (found := cfamily.changed(a, b)):
+            file["functions"], file["kernels"] = found
     return files, items
