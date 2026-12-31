@@ -1,1 +1,36 @@
 /* Styles of the overview panel. Scope every rule to #overview. */
+#overview p{margin:4px 0}
+#overview .link{border:0;background:none;padding:2px 0;border-radius:3px;text-align:left;color:#08715d;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#overview .link:hover{color:#044b40}
+#overview .status.plain{color:#51645e;background:#eef2ef}
+#overview small b{color:#202e2c}
+#overview .quiet{margin:-6px 0 10px}
+
+#overview .streams>li{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,2.4fr);grid-template-areas:"title state next" "steps steps next";grid-template-rows:auto 1fr;gap:2px 18px}
+#overview .streams h3{grid-area:title;margin:0}
+#overview .state{grid-area:state}
+#overview .next{grid-area:next}
+#overview .next p:first-child{margin-top:0}
+#overview .next .link{font-weight:400}
+#overview .steps{grid-area:steps;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}
+#overview .steps details{margin:0;border:0}
+#overview .steps summary{padding:0;background:none;font:13px/1.5 system-ui,sans-serif}
+#overview .steps ul{margin:4px 0;padding-left:20px}
+
+#overview .list>li{padding-top:9px;padding-bottom:9px}
+#overview .list>li>small{display:block}
+#overview .list>.file>small{display:inline;margin-left:8px}
+#overview section .link{text-decoration-thickness:1px}
+#overview section:last-child .link{font-weight:400}
+#overview .list .row{gap:4px 10px}
+#overview .work h3,#overview .work h4{margin:0 0 4px}
+#overview .work h4{margin-top:14px;font-size:14px}
+#overview .work .list{margin:0}
+#overview .work .quiet{margin:10px 0 0}
+#overview details[data-more]{margin:-6px 0 14px;background:white}
+#overview details[data-more] summary{font-family:inherit}
+#overview details[data-more] .list{border:0;border-top:1px solid #dfe4df;border-radius:0;margin:0}
+@media(max-width:850px){
+  #overview .streams>li{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title state" "next next" "steps steps";grid-template-rows:none}
+  #overview .state{text-align:right}
+}
