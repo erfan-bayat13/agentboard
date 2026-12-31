@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
-from agentboard import analysis, demo, hook, statusline, testrun
+from agentboard import analysis, demo, hook, proof, statusline, testrun
 from agentboard.board import Board
 from agentboard.overview import project
 from agentboard.server import make_server
@@ -209,6 +209,83 @@ class StatusLineTest(Repository):
         board = Board(self.root)
         self.read(40, resets=int(datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp()))
         self.assertTrue(project(board)["usage"]["limits"][0]["expired"])
+
+
+class ProofTest(Repository):
+    """One task from the request to the review."""
+
+    def setUp(self):
+        super().setUp()
+        self.board = Board(self.root)
+        self.run_id = self.board.start("Return two", ["a.py"], [], None)
+        self.put("a.py", "def f():\n    return 2\n")
+
+    def say(self, kind, **fields):
+        body = dict(fields, v=2, type=kind, agent="bot", run=self.run_id)
+        return self.board.record(dict(dict(source="reported"), **body))
+
+    def steps(self):
+        (task,) = project(self.board)["proof"]
+        return {step["key"]: step["state"] for step in task["steps"]}, task
+
+    def measure(self, code="pass"):
+        testrun.run(self.board, [sys.executable, "-c", code], run=self.run_id)
+
+    def review(self, state, versioned=True):
+        for item in project(self.board)["items"]:
+            if item["kind"] in ("decision", "assessment"):
+                self.board.review(self.run_id, item["id"], state, "", versioned and item["version"] or None)
+
+    def test_claims_prove_nothing(self):
+        states, task = self.steps()
+        self.assertEqual(states, dict(asked="given", chose="missing", changed="proven", tested="missing", you="missing"))
+        self.assertEqual(task["stops_at"], "tested")  # no decision is not a gap by itself
+        self.say("decision", summary="Return 2")
+        self.say("test", summary="All pass", outcome="passed")
+        states, task = self.steps()
+        self.assertEqual((states["chose"], states["tested"], task["stops_at"]), ("weak", "weak", "chose"))
+
+    def test_proven_all_the_way_until_the_code_changes(self):
+        self.say("decision", summary="Return 2")
+        self.measure()
+        self.review("accepted", versioned=False)
+        self.assertEqual(self.steps()[1]["steps"][4]["summary"], "Reviewed, version unknown")
+        self.review("accepted")
+        states, task = self.steps()
+        self.assertEqual(set(states.values()), {"given", "proven"}, task)
+        self.assertIsNone(task["stops_at"])
+        self.put("a.py", "def f():\n    return 3\n")
+        self.assertEqual(self.steps()[0]["tested"], "weak")
+
+    def test_work_without_a_task_stops_at_the_request(self):
+        with self.board.connect() as db:
+            db.execute("DELETE FROM runs")
+        self.assertEqual(self.steps()[1]["stops_at"], "asked")
+
+    def test_contradictions(self):
+        choice = self.say("decision", summary="Return 2")
+        self.say("assessment", summary="Not asked", verdict="conflict", about=["event:" + choice])
+        self.measure("raise SystemExit(1)")
+        self.put("b.py", "x = 1\n")
+        states, task = self.steps()
+        self.assertEqual([states[k] for k in ("chose", "changed", "tested")], ["broken"] * 3)
+        self.assertEqual(task["stops_at"], "chose")
+
+    def test_a_later_pass_does_not_hide_another_failure(self):
+        self.say("test", summary="GPU fails", outcome="failed", tests=["gpu"])
+        self.measure()
+        (task,) = project(self.board)["proof"]
+        tested = task["steps"][3]
+        self.assertEqual((tested["state"], tested["detail"]), ("weak", "Another check failed before"))
+        self.say("test", summary="GPU passes", outcome="passed", tests=["gpu"])
+        self.measure()
+        self.assertEqual(self.steps()[0]["tested"], "proven")
+
+    def test_report_without_a_run_joins_the_latest_run_of_its_thread(self):
+        runs = [dict(id=n, thread="t", started=f"2026-01-01T0{h}:00:00Z") for n, h in (("late", 5), ("early", 1))]
+        for hour, owner in ((0, None), (2, "early"), (6, "late")):
+            record = dict(received_at=f"2026-01-01T0{hour}:30:00Z", body=dict(type="test", thread="t"))
+            self.assertEqual(proof.owner_of(record, runs), owner)
 
 
 class ShowcaseTest(unittest.TestCase):

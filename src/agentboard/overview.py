@@ -7,7 +7,7 @@ never holds their contents or diffs.
 from types import SimpleNamespace
 
 from . import board as storage
-from . import briefing, intent, telemetry, verification, watchlist
+from . import briefing, intent, proof, telemetry, verification, watchlist
 from .history import REVIEW_STATES, fold, hashes, tree_digest
 
 
@@ -29,7 +29,7 @@ def read(board):
     compared = watchlist.comparisons(runs, evidence, trees, commit)
     return SimpleNamespace(
         visit=visit, records=records, runs=runs, trees=trees, evidence=evidence,
-        state=state, compared=compared, since_commit=bool(commit),
+        state=state, compared=compared, commit=commit,
         items=items(records, runs, state, evidence, trees)
         + watchlist.finding_items(records, compared),
     )  # fmt: skip
@@ -56,6 +56,7 @@ def compose(board, view, now=None):
     now = now or storage.now()
     records, runs, state = view.records, view.runs, view.state
     trees, evidence, visit = view.trees, view.evidence, view.visit
+    requirements = intent.requirements(records)
     response = dict(
         v=1,
         project=dict(name=board.main_root.name),
@@ -82,7 +83,8 @@ def compose(board, view, now=None):
             )
             for run in runs
         ],
-        requirements=intent.requirements(records),
+        requirements=requirements,
+        proof=proof.tasks(records, runs, evidence, view.commit, view.items, requirements),
         items=view.items,
         changes=briefing.changes(records, visit, trees, evidence, runs),
         targets=watchlist.targets(records, trees, evidence),
@@ -95,7 +97,7 @@ def compose(board, view, now=None):
             suite=verification.suite(trees, board.worktree),
             changes=verification.test_changes(view.compared),
         ),
-        code=dict(files=watchlist.changed_files(view.compared), since_commit=view.since_commit),
+        code=dict(files=watchlist.changed_files(view.compared), since_commit=bool(view.commit)),
         tokens=telemetry.tokens(records, runs, state),
         usage=telemetry.spending(records, runs, state, now),
         events={},

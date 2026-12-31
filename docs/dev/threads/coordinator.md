@@ -37,6 +37,8 @@ Editing: STATUS.md, docs/dev/. The user is closing the other sessions and contin
 The user found the project had drifted from the [brief](../../AgentBoard-project-spec.md): no page for tests, few checks without a model, skills hard to find.
 
 - Built: code rules (`analysis.py`), measured tests (`testrun.py`), skill and first-edit capture (`hook.py`), plan limits (`statusline.py`), `agentboard init`, comparison with the last commit when there is no run, and pages for Decisions, Code, Tests, Skills and Usage.
-- Proposed, not agreed: the new look and tabs (changes AB-008), the rule list, the hook adapter, and an evidence chain per task (request, decision, change, test).
+- Proposed, not agreed: the new look and tabs (changes AB-008), the rule list, the hook adapter.
 - Still missing from the brief: impact map, structure checks beyond Python, HTTP or MCP reporting, instruction drift, comparing work with and without a skill, redaction and retention.
 - Restart: `uv run agentboard demo`, then `uv run python -m unittest -v`.
+
+**Proof line.** The user approved it for the Board. `proof.py` builds `proof[]` for each run: asked, chose, changed, tested, reviewed. The rules are in the [contract](../contract.md), the tests in `ProofTest`. Open question: a way to accept a whole task that has no decision.

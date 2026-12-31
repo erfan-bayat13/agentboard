@@ -279,6 +279,17 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 
 **Without a run,** changes are compared with the last commit and `since_commit` is `true`. `code.files` lists every changed file once, against the last run that changed it.
 
+**Proof.** `proof[]` has one entry per run, newest first, or one entry without a run for work since the last commit. Its `steps` are `asked`, `chose`, `changed`, `tested` and `you`. The request is `given`. Each later step has a `state`:
+
+| State | Meaning |
+| --- | --- |
+| `proven` | Measured by AgentBoard, or decided by the user |
+| `weak` | Only an agent's claim, or a measurement that is partial or out of date |
+| `broken` | Contradicted: a conflict with an accepted requirement, a file outside the scope, a failed test or a requested change |
+| `missing` | Nothing is known |
+
+`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test counts as proven only if it was measured, passed, ran on the final files of the run and left nothing worth a look. A test or decision that names no run belongs to the latest run of its thread that had started by then. Proven means that this step has evidence, not that the code is correct.
+
 **Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
 
 **Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here.
@@ -355,6 +366,22 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  ],
  "requirements":[
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
+ ],
+ "proof":[
+  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","steps":[
+   {"key":"asked","state":"given","summary":"Write the FFT kernel","detail":null,"basis":"reported","ref":"run:0f1e2d3c4b5a","sources":[]},
+   {"key":"chose","state":"missing","summary":"No decision reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
+   {"key":"changed","state":"proven","summary":"fft.cu","detail":"+40 −0","basis":"observed","ref":"run:0f1e2d3c4b5a","sources":[]},
+   {"key":"tested","state":"missing","summary":"No test reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
+   {"key":"you","state":"missing","summary":"Not reviewed","detail":"No decision to review","basis":"unknown","ref":null,"sources":[]}
+  ]},
+  {"run":"a1b2c3d4e5f6","thread":"stabilize","worktree":"main","finished":"2026-12-30T20:05:00Z","stops_at":"chose","steps":[
+   {"key":"asked","state":"given","summary":"Fix training instability while keeping SGD","detail":"You agreed: Keep SGD","basis":"reported","ref":"run:a1b2c3d4e5f6","sources":[]},
+   {"key":"chose","state":"broken","summary":"Switched to AdamW to stabilize updates","detail":"Conflicts with what you agreed","basis":"reported","ref":"item:e17","sources":["event:e09","event:e17"]},
+   {"key":"changed","state":"proven","summary":"train.py","detail":"+1 −1","basis":"observed","ref":"run:a1b2c3d4e5f6","sources":[]},
+   {"key":"tested","state":"missing","summary":"No test reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
+   {"key":"you","state":"missing","summary":"Not reviewed","detail":"1 thing to review","basis":"unknown","ref":"item:e17","sources":[]}
+  ]}
  ],
  "items":[
   {"id":"e19","kind":"question","summary":"Fix odd sizes first, or benchmark even sizes only?","thread":"cuda-fft","run":{"value":null,"basis":"unknown","sources":[]},"about":[],"needs_you":true,"verdict":null,"requirements":[],"requirement_current":null,"files":[],"version":"item-e19","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e19"]},

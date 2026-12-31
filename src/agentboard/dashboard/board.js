@@ -77,7 +77,7 @@ const loose = item => item.review.freshness !== 'current' || !['accepted', 'dism
 
 function frame() {
   const {project: {name}, warnings = []} = project;
-  const empty = !project.runs.length && !project.changes.files.length && !project.targets.length
+  const empty = !project.runs.length && !project.proof.length && !project.changes.files.length && !project.targets.length
     && !Object.keys(project.events).length;
   $('#name').textContent = name + (project.demo ? ' (demo)' : '');
   document.title = `${name} · AgentBoard`;

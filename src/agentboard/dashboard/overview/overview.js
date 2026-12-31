@@ -141,6 +141,37 @@ function log(project) {
   }).join('')}</tbody></table></details>`;
 }
 
+// How far each task is proven: a line that is solid only as long as the proof holds.
+const proofWords = {proven: 'Proven', weak: 'Not enough proof', broken: 'Contradicted', missing: 'Missing', given: ''};
+const columns = {asked: 'You asked', chose: 'Agent chose', changed: 'Changed', tested: 'Tested', you: 'You'};
+const marks = {
+  proven: '<circle r="9"/><path class="sign" d="M-4 0l3 3l5-6"/>', weak: '<circle class="open" r="8"/><path class="half" d="M0-8A8 8 0 0 0 0 8Z"/>',
+  broken: '<rect x="-8" y="-8" width="16" height="16" rx="3"/><path class="sign" d="M-3.5-3.5l7 7M3.5-3.5l-7 7"/>', missing: '<circle class="open" r="8"/>', given: '<circle r="4"/>'};
+
+function proofStep(step, held) {
+  const text = escape(step.summary), page = {tests: '/#tests', code: '/#code'}[step.ref];
+  const label = page ? `<a href="${page}">${text}</a>` : step.ref ? `<button class="link" data-open="${escape(step.ref)}">${text}</button>` : text;
+  return `<li class="${escape(step.state)} ${held ? 'held' : ''}"><svg viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true">${marks[step.state] ?? marks.missing}</svg>
+    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${proofWords[step.state] ? `<span class="unseen">${proofWords[step.state]}</span>` : ''}</div></li>`;
+}
+
+function proofRow(task) {
+  const stop = task.stops_at ? task.steps.findIndex(step => step.key === task.stops_at) : task.steps.length;
+  return `<li><ol class="proofline">${task.steps.map((step, index) => proofStep(step, index < stop)).join('')}</ol></li>`;
+}
+
+function proof({proof: tasks}) {
+  if (!tasks.length) return '';
+  const whole = tasks.filter(task => !task.stops_at).length, recent = tasks.slice(0, 4), older = tasks.slice(4), key = ['proven', 'weak', 'broken', 'missing'];
+  const legend = {proven: 'measured, or decided by you', weak: 'claimed, partial or out of date', broken: 'contradicted', missing: 'nothing known'};
+  return `<h2>How far each task is proven</h2>
+    <p class="fine">${tasks.length === 1 ? `${tasks[0].run ? 'This task' : 'Your work since the last commit'} is ${whole ? '' : 'not '}proven all the way.` : whole ? `${whole} of ${tasks.length} tasks are proven all the way.` : `None of the ${tasks.length} tasks is proven all the way.`} The dark line ends where the proof does.${
+      tasks.some(task => !task.run) ? ' Run <code>agentboard init</code> for instructions that let your agent report tasks and decisions.' : ''}</p>
+    <ul class="proof">${recent.map(proofRow).join('')}</ul>
+    ${older.length ? `<details class="log" data-more="proof"><summary>${count(older.length, 'older task')}</summary><ul class="proof">${older.map(proofRow).join('')}</ul></details>` : ''}
+    <ul class="proof-key">${key.map(name => `<li class="${name}"><svg viewBox="-10 -10 20 20" width="16" height="16" aria-hidden="true">${marks[name]}</svg>${legend[name]}</li>`).join('')}</ul>`;
+}
+
 // One sentence for each of the other pages
 function glance(project) {
   const {tests, code, usage, tokens, items, skill_log: skills} = project, late = skills.filter(use => use.late.length).length, last = tests.measured[0], open = kind => items.filter(item => item.kind === 'finding' && item.about_tests === kind
@@ -165,10 +196,12 @@ export async function render(root, project, actions) {
   const context = {project, slot: load => `<div data-slot="${slots.push(load) - 1}"><p class="fine">Loading the change…</p></div>`,
     actions: {run: id => once('run ' + id, () => actions.run(id)), code: (id, tree) => once(`code ${id} ${tree}`, () => actions.code(id, tree))}};
   root.innerHTML = `<div class="wide">${headline(project, waiting)}<div class="board"></div>${log(project)}
+    ${proof(project)}
     <h2 id="needs">Needs you</h2>${waiting.length ? `<div class="decisions">${waiting.map(entry => card(entry, context)).join('')}</div>` : '<p class="fine">Nothing is waiting for you.</p>'}
     ${glance(project)}</div>`;
   const board = root.querySelector('.board');
   const paint = () => {
+    if (!project.workstreams.length && !project.threads.length && !project.runs.length) return;
     board.innerHTML = timeline(project, pins, board.clientWidth || 1184, every);
     connect(board, project);
   };

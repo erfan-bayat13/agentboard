@@ -11,7 +11,7 @@ Updated 2026-12-31 12:40 UTC · Phase 1 (design) done · Phase 2 (core build) ch
 | Decisions | [AB-001 to AB-020](docs/dev/decisions.md) agreed | None pending |
 | Data (B1–B6, F1) | Built, reviewed, committed | Q1-1 and Q1-2 fixed |
 | Command line and API (I1, I2) | Built, reviewed, committed | None |
-| Dashboard (U1–U4) | Second redesign: one light surface, a calm timeline and pages for Decisions, Code, Tests, Skills and Usage | Get the user's opinion, then record the decision that changes AB-008 |
+| Dashboard (U1–U4) | Second redesign: one light surface, a calm timeline, a proof line per task and pages for Decisions, Code, Tests, Skills and Usage | Get the user's opinion, then record the decision that changes AB-008 |
 | Checks without a model | Code rules, `agentboard test`, `hook`, `statusline` and `init` built. Tests in `tests/test_c1.py` | Try on a real project. Agree on the rules, then record a decision |
 | Q1 acceptance checks | 29 of 35 pass, 2 partly, 4 open | [Results](docs/dev/verification.md). Screen checks must be repeated for the new pages |
 
@@ -24,6 +24,7 @@ Try it with `uv run agentboard demo` or `--case solo`.
 - A finished run shows its frozen diff. Current file text is shown only for selected code.
 - Critical code and new requirements have no form in the dashboard yet. `POST /watch` exists without a screen.
 - The Runs page accepts a review of code that changed after the page loaded (Q1-3). The board refuses it.
+- A task without a reported decision cannot be reviewed as a whole, so its proof line always ends before "You".
 - Code rules read Python only, plus dependency files of several languages.
 - The hook adapter was tested with made-up input, not yet inside a live Claude Code or Codex session.
 - Nobody has tried the dashboard with a screen reader (D4-26).
