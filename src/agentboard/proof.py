@@ -1,10 +1,13 @@
 """How far the evidence for each task goes, from the request to the user's review.
 
 The request itself is `given`. Every later step is `proven`, `weak`, `broken` or `missing`. Only something AgentBoard measured
-or the user decided counts as proven. An agent's word alone is weak. No model is used.
+or the user decided counts as proven, which the page calls "Measured" or "Decided by you". It never means that the code is
+right. An agent's word alone is weak. No model is used.
 """
 
-from .history import code_digest, moment, review_status, shown_at
+from .analysis import is_code
+from .history import answers, code_digest, moment, review_status, shown_at
+from .intent import cite
 
 SETTLED = ("accepted", "dismissed")
 ORDER = ("broken", "weak", "missing", "proven")
@@ -37,15 +40,28 @@ def owner_of(record, runs):
 
 
 def asked(run, requirements, cited):
-    names = {ref.split(":", 1)[1].split("@")[0] for item in cited for ref in item["requirements"]}
-    agreed = [r["accepted"]["text"] for r in requirements if r["id"] in names and r["accepted"]]
+    """The request, with the text of each requirement version that was cited."""
+    notes = []
+    for ref in dict.fromkeys(ref for item in cited for ref in item["requirements"]):
+        said, now, problem = cite(ref, requirements)
+        name = ref.removeprefix("requirement:")
+        notes.append(problem or f"You agreed: {said['text']} ({name})")
+        if said and now["version"] != said["version"]:
+            notes.append(f"Changed since: {now['text']} (@{now['version']})")
     if not run:
         return step("asked", "missing", "No task recorded", "Compared with the last commit")
-    return step("asked", "given", run["task"], agreed and "You agreed: " + "; ".join(agreed),
-                "reported", "run:" + run["id"])  # fmt: skip
+    return step("asked", "given", run["task"], ". ".join(notes), "reported", "run:" + run["id"])  # fmt: skip
 
 
-def judged(choice, checks, agreed):
+def against(check, requirements):
+    """What a report was compared with. Only accepted versions count as agreed."""
+    if not check["requirements"]:
+        return "the request"
+    clear = all(cite(ref, requirements)[0] for ref in check["requirements"])
+    return "what you agreed" if clear else "an unclear requirement"
+
+
+def judged(choice, checks, requirements):
     """One decision with the assessment about it, as (state, detail, basis)."""
     check = checks[0] if checks else choice
     mine, verdict = standing(check), check.get("verdict")
@@ -60,19 +76,21 @@ def judged(choice, checks, agreed):
     moved = check["requirement_current"] is False or any(f["evidence"] == "changed" for f in check["files"])
     if verdict and moved:
         return "weak", "Judged before the latest change", "reported"
+    basis = against(check, requirements)
     if verdict == "conflict":
-        return "broken", "Conflicts with what you agreed", "reported"
+        return "broken", f"Conflicts with {basis}", "reported"
     if verdict == "unclear":
-        return "weak", "May not match what you agreed", "reported"
+        return "weak", f"May not match {basis}", "reported"
     if verdict == "consistent":
-        return "weak", "Matches what you agreed, says the reviewer", "reported"
+        return "weak", f"Matches {basis}, says the reviewer", "reported"
+    agreed = any(entry["accepted"] for entry in requirements)
     return "weak", "Not compared with what you agreed" if agreed else "Only the agent's word", "reported"
 
 
-def chose(choices, agreed):
+def chose(choices, requirements):
     if not choices:
         return step("chose", "missing", "No decision reported")
-    found = [(*judged(choice, checks, agreed), choice, checks) for choice, checks in choices]
+    found = [(*judged(choice, checks, requirements), choice, checks) for choice, checks in choices]
     state, detail, basis, choice, checks = min(found, key=lambda entry: ORDER.index(entry[0]))
     if len(found) > 1:
         detail += f". {count(len(found) - 1, 'more decision')}"
@@ -88,7 +106,8 @@ def changed(proof, scope, findings):
     if not (files := proof["files"]):
         return step("changed", "missing", "No file changed", basis="observed", ref=ref)
     outside = [item for item in scope if standing(item) not in SETTLED]
-    notes = [f"+{sum(f['added'] or 0 for f in files)} −{sum(f['removed'] or 0 for f in files)}"]
+    known = any(f["added"] is not None for f in files)
+    notes = ["Line counts unknown"] if not known else [f"+{sum(f['added'] or 0 for f in files)} −{sum(f['removed'] or 0 for f in files)}"]
     if outside:
         notes = [f"{len(outside)} outside the agreed scope"]
         ref = "item:" + outside[0]["id"]
@@ -103,8 +122,30 @@ def check_of(body):
     return body.get("command") or (*(body.get("tests") or ()), None, *(body.get("behaviors") or ()))
 
 
+def reach(body, proof):
+    """What a measured pass is known to reach, as (known to be complete, words)."""
+    if not any(is_code(file["path"]) and file["status"] != "deleted" for file in proof["files"]):
+        return True, "No code file changed"
+    if body.get("coverage") is None:
+        return False, "No coverage recorded, so what it reaches is unknown"
+    # Without this run's ID the changed lines were counted from the last commit.
+    if body.get("run") != proof["id"]:
+        return False, "Coverage was not compared with the start of this task"
+    if missed := [len(lines) for lines in (body.get("untested") or {}).values()]:
+        least = "At least " if max(missed) >= 50 else ""  # testrun.LIMIT
+        return False, f"{least}{count(sum(missed), 'changed line')} not reached"
+    if (absent := body.get("not_in_coverage")) is None:
+        return False, "Which changed files the coverage includes is unknown"
+    if absent:
+        return False, f"{count(len(absent), 'changed file')} not in the coverage, so what it reaches there is unknown"
+    return True, "Every changed line that can run was reached"
+
+
 def tested(tests, proof, findings):
-    """The newest result decides. An older failure of another check is never hidden."""
+    """The newest result decides. An older failure of another check is never hidden.
+
+    A pass counts as measured all the way only if it is also known what it reached.
+    """
     if not tests:
         return step("tested", "missing", "No test reported")
     last, body = tests[-1], tests[-1]["body"]
@@ -112,6 +153,8 @@ def tested(tests, proof, findings):
 
     def result(state, detail):
         summary = body.get("summary") or f"Tests {body.get('outcome') or 'without an outcome'}"
+        if measured and body["outcome"] == "passed" and not body.get("counts"):
+            summary = "Passed"
         return step("tested", state, summary, detail, body["source"], "tests", sources)
 
     if body.get("outcome") == "failed":
@@ -120,22 +163,25 @@ def tested(tests, proof, findings):
         return result("weak", "The outcome was not reported")
     results = {check_of(record["body"]): record for record in tests}
     failed = [r for r in results.values() if r["body"].get("outcome") == "failed"]
-    notes = []
+    first, notes, whole = "Claimed, not measured", [], False
+    if measured:
+        same = proof["current"] is not None and code_digest(proof["current"]) == body["code"]
+        first = "Measured on this code" if same else "Measured, but files changed since"
+        whole, words = reach(body, proof)
+        if (counts := body.get("counts")) and not counts["passed"]:
+            whole, words = False, "No test ran"
+        whole = whole and same
+        notes.append(words)
     if failed:
         notes.append("Another check failed before")
         sources.append("event:" + failed[-1]["id"])
-    if not measured:
-        notes.insert(0, "Claimed, not measured")
-    else:
-        if proof["current"] is None or code_digest(proof["current"]) != body["code"]:
-            notes.append("Files changed since")
-        if (counts := body.get("counts")) and not counts["passed"]:
-            notes.append("No test ran")
-        if missed := sum(len(lines) for lines in (body.get("untested") or {}).values()):
-            notes.append(f"{count(missed, 'changed line')} not reached")
     if findings:
         notes.append(f"{count(len(findings), 'thing')} worth a look in the tests")
-    return result("weak" if notes else "proven", ", ".join(notes) or "Measured on this code")
+    if proof.get("cleaned") and any("test" in file["tags"] for file in proof["files"]):
+        notes.append("Source text removed, so test changes are unknown")
+        whole = False
+    done = whole and not failed and not findings
+    return result("proven" if done else "weak", ". ".join([first, *notes]))
 
 
 def acceptance(run, proof, waiting, records):
@@ -149,7 +195,8 @@ def acceptance(run, proof, waiting, records):
     current = proof["current"]
     changed = {f["path"]: current[f["path"]] if f["path"] in current else dict(hash="") for f in proof["files"]}
     item, version = "task/" + run["id"], code_digest(changed)
-    return dict(item=item, version=version, review=review_status(version, records, item=item))
+    return dict(item=item, version=version, review=review_status(version, records, item=item),
+                answers=answers(version, records, item=item))  # fmt: skip
 
 
 def reviewed(choices, scope, whole):
@@ -196,7 +243,6 @@ def tasks(records, runs, evidence, commit, items, requirements):
                 choices[name][1].append(item)
             if not hits:
                 orphans.append((item, []))
-    agreed = any(entry["accepted"] for entry in requirements)
 
     def belongs(item, run):
         return (item["run"]["value"] or (owners.get(item["id"]) if item["id"] in by_event else None)) == run
@@ -212,7 +258,7 @@ def tasks(records, runs, evidence, commit, items, requirements):
         whole = acceptance(run, proof, mine or scope, records)
         steps = [
             asked(run, requirements, [i for choice, checks in mine for i in (choice, *checks)]),
-            chose(mine, agreed),
+            chose(mine, requirements),
             changed(proof, scope, [i for i in open_ if not i["about_tests"]]),
             tested(tests, proof, [i for i in open_ if i["about_tests"]]),
             reviewed(mine, scope, whole),

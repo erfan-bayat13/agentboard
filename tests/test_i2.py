@@ -233,7 +233,7 @@ class ScenarioTest(Case):
         body = dict(item=item["id"], version=item["version"], state="accepted", note="fine")
         self.assertEqual(client.post("/review", body)[0], 200)
         [old] = client.get("/data")["items"]  # the run page shows the same review
-        self.assertEqual((old["review"]["state"], old["review"]["summary"]), ("accepted", "fine"))
+        self.assertEqual((old["review"]["state"], old["review"]["note"]), ("accepted", "fine"))
         self.write(board, "S2", "solo")
         [new] = client.get("/project")["items"]
         self.assertNotEqual(new["id"], item["id"])
@@ -495,12 +495,14 @@ class RouteTest(Case):
         run = client.get("/data")
         item = next(i for i in run["items"] if i.get("type") == "assessment")
         body = dict(run=run["run"], item=item["id"], state="revision requested", note="Keep SGD")
-        self.assertEqual(client.post("/review", body), (200, {}))
+        # Q1-3: without a version nobody could tell what was reviewed, so it is refused.
+        self.assertEqual(client.post("/review", body)[0], 400)
+        body["version"] = item["version"]
+        self.assertEqual(client.post("/review", body)[0], 200)
         self.assertEqual(client.post("/review", dict(body, item="nope"))[0], 400)
         self.assertEqual(client.post("/review", dict(body, run=[1]))[0], 400)
-        # Without a version the project page cannot tell what was reviewed.
         review = one(client.get("/project")["items"], item["id"])["review"]
-        self.assertEqual((review["state"], review["freshness"]), ("revision requested", "unknown"))
+        self.assertEqual((review["state"], review["freshness"]), ("revision requested", "current"))
         self.assertEqual(len([e for e in client.get("/data")["events"] if e["type"] == "review"]), 1)
 
     def test_review_survives_restart(self):
@@ -549,6 +551,52 @@ class RouteTest(Case):
             (item["requirements"], item["requirement_current"]), (["requirement:REQ-01@1"], False)
         )
         self.assertLessEqual(set(references(page)), page["events"].keys())
+
+    def test_create_a_requirement(self):
+        board = self.empty()
+        client = self.serve(board)
+
+        def create(text="Keep SGD", name=None, **fields):
+            name = name or client.get("/project")["next_requirement"]
+            body = dict(requirement=name, new=True, kind="constraint", text=text, base_version=None)
+            return client.post("/intent", dict(body, **fields))
+
+        for text in ("", " \n\t ", "x" * 1601):
+            self.assertEqual(create(text)[0], 400)
+        for fields in (dict(kind="wish"), dict(name="a b"), dict(name="<b>"), dict(text=None)):
+            self.assertEqual(create(**fields)[0], 400)
+        self.assertEqual(board.records(), [])
+        status, first = create("<b>Keep</b> SGD & é")
+        self.assertEqual(status, 200)
+        [entry] = client.get("/project")["requirements"]
+        self.assertEqual((entry["id"], entry["accepted"]), ("REQ-01", None))  # writing never accepts
+        self.assertEqual(entry["proposals"][0]["text"], "<b>Keep</b> SGD & é")
+        self.assertEqual(create("From another tab", "REQ-01")[0], 409)
+        self.assertEqual(len(board.records()), 1)
+        client.post("/intent", dict(proposal=first["id"], state="rejected"))
+        self.assertEqual(client.get("/project")["requirements"], [])
+        self.assertEqual(create("Reuse a rejected number", "REQ-01")[0], 409)
+        board.record(dict(v=2, type="decision", source="reported", agent="bot", summary="Guess",
+                          requirements=["requirement:REQ-02@1"]))  # fmt: skip
+        self.assertEqual(client.get("/project")["next_requirement"], "REQ-03")
+        self.assertEqual(create("x" * 1600)[0], 200)
+
+    def test_two_tabs_create_one_requirement(self):
+        board = self.empty()
+        client = self.serve(board)
+        client.get("/project")
+        statuses = []
+
+        def create(text):
+            body = dict(requirement="REQ-01", new=True, kind="constraint", text=text, base_version=None)
+            statuses.append(client.post("/intent", body)[0])
+
+        tabs = [threading.Thread(target=create, args=(text,)) for text in ("One", "Two")]
+        for tab in tabs:
+            tab.start()
+        for tab in tabs:
+            tab.join()
+        self.assertEqual((sorted(statuses), len(board.records())), ([200, 409], 1))
 
     def test_watch_and_code(self):
         board = overnight(self.tmp / "training-lab")

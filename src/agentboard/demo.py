@@ -174,6 +174,21 @@ def validate(folder, workers=8):
         shards = pool.map(read_shard, paths)
         return sum(not valid(record) for shard in shards for record in shard)
 """
+RULES = """[[rules]]
+text = "Read the kernel guide before editing a kernel"
+when = "kernels/**/*.cu"
+skill = "cuda-kernels"
+
+[[rules]]
+text = "Change or run the tests with every code change"
+when = "*.py"
+tests = "tests/**"
+
+[[rules]]
+text = "Read the testing guide before editing tests"
+when = "tests/**"
+skill = "python-testing"
+"""
 SHARD_TESTS = """import json
 
 from shards import read_shard, valid, validate
@@ -262,12 +277,13 @@ def showcase(path):
             "test", minute, agent, source="observed", seconds=2.4, counts=counts,
             command="pytest --junitxml=report.xml --cov --cov-report=json",
             exit_code=int(bool(failures)), outcome="failed" if failures else "passed",
-            failures=failures, coverage=coverage, untested=untested,
+            failures=failures, coverage=coverage, untested=untested, not_in_coverage=[],
             code=code_digest(board.trees()["main"]),
             summary=f"{passed} passed" + (f", {len(failures)} failed" if failures else ""),
             **fields,
         )  # fmt: skip
 
+    put(".agentboard.toml", RULES)
     put("shards.py", LOADER)
     put("tests/test_shards.py", SHARD_TESTS)
     put("pyproject.toml", '[project]\nname = "training-lab"\ndependencies = ["torch"]\n')

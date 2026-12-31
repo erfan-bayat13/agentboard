@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import connect, hook, statusline, testrun
+from . import clean, connect, hook, statusline, testrun
 from .board import Board
 from .demo import demo, overnight, showcase, solo
 from .history import COMMON, FIELDS, HUMAN, MACHINE
@@ -37,7 +37,8 @@ without these reports, so never stop your work because a command failed.
   weaken a test or leave the scope. Cite requirements as "requirement:REQ-01@1".
 - Run tests through `agentboard test`, so the result is measured and not only claimed.
 - Ask with `agentboard event thread --thread ID --state waiting --json '{"question": "..."}'`.
-- Report a skill when you load it, before you edit. Skip this if `agentboard hook` is set up.
+- Report a skill when you load it, before you edit. Do not report skills in Claude Code if
+  `.claude/settings.json` runs `agentboard hook`, because the hook already records them.
 - `agentboard project` prints the current state, `agentboard event --help` every field."""
 
 
@@ -67,6 +68,12 @@ def event_body(a):
     if twice := fields.keys() & {*options, *SET_HERE}:
         raise ValueError(f"Remove from the JSON: {', '.join(sorted(twice))}")
     return dict(fields, **options, v=2, type=a.type, source="reported", agent=a.agent)
+
+
+def tell_left_out(board):
+    if n := board.left_out:
+        print(f"{n} {'file is' if n == 1 else 'files are'} left out by .agentboardignore. "
+              "Changes there are not recorded.", file=sys.stderr)  # fmt: skip
 
 
 def run():
@@ -127,6 +134,12 @@ def run():
     test.add_argument("--junit", help="JUnit XML your command writes, for counts")
     test.add_argument("--coverage", help="coverage.py JSON or Cobertura XML your command writes")
     test.add_argument("test_command", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    cleaner = commands.add_parser(
+        "clean", help="show what the store holds, and remove old source text with --yes"
+    )
+    cleaner.add_argument("--older-than", type=int, default=30, metavar="DAYS", help="finished runs only, 30 by default")
+    cleaner.add_argument("--secrets", action="store_true", help="also remove secret-like files from every run")
+    cleaner.add_argument("--yes", action="store_true", help="remove the text instead of only listing it")
     commands.add_parser("project", help="print the project state as JSON")
     for name in ("serve", "demo"):
         commands.add_parser(name).add_argument("--port", type=int, default=8765)
@@ -157,6 +170,7 @@ def run():
         print("Warning:", warning, file=sys.stderr)
     if a.command == "start":
         print(board.start(a.task, a.scope, a.skill, a.thread))
+        tell_left_out(board)
     elif a.command == "report":
         print(board.report(a.run, a.kind, a.agent, a.summary, a.file, a.tokens, a.id))
     elif a.command == "event":
@@ -174,6 +188,9 @@ def run():
         ))  # fmt: skip
     elif a.command == "finish":
         board.finish(a.run)
+        tell_left_out(board)
+    elif a.command == "clean":
+        sys.exit(clean.run(board, a.older_than, a.secrets, a.yes))
     elif a.command == "show":
         print(json.dumps(board.read(a.run), indent=2))
     elif a.command == "project":

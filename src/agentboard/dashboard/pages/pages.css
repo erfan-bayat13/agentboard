@@ -35,6 +35,15 @@
 .page .pick [aria-pressed=true]{background:#1b1f42;color:#fff}
 .page .agreed li{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline;padding:7px 0;border-top:1px solid #e3e5ef}
 .page .agreed em{font-style:normal;color:#8e500a}
+.page .agreed li :is(p,details){flex-basis:100%;margin:0;max-width:80ch}
+.page .agreed li>div{flex-basis:100%}
+.page .agreed li ul{padding-left:14px}
+.page .agreed :is(b,p){overflow-wrap:anywhere}
+.page .agreed>.link{margin-top:12px}
+.page .agreed form{align-items:flex-end;max-width:80ch}
+.page .agreed form .note{flex:1 1 100%;flex-direction:column;align-items:stretch;gap:4px}
+.page .agreed form p{flex-basis:100%;margin:0}
+.page .agreed .plain{background:white;color:#1b1f42;border-color:#9398ba}
 .ledger li{display:grid;grid-template-columns:150px minmax(0,1.5fr) minmax(0,1fr) 170px;gap:6px 32px;padding:18px 0;border-top:1px solid #c9ccde}
 .ledger .who{display:flex;flex-direction:column;font-size:14px;color:#5b5f7d}
 .ledger .who b{color:#1b1f42}
@@ -63,6 +72,34 @@
 .files em{font-style:normal;font-size:13px;color:#8e500a;margin-left:8px}
 .files .functions{display:block}
 .files .diff{padding-bottom:14px}
+
+/* Code you watch */
+.watch .findings p{font-size:14px}
+.watch li :is(.fine,.wait,.none){color:inherit}
+.watch li :is(.fine,.wait,.none)::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;background:#2f9e6e}
+.watch li .wait::before{background:var(--wait)}
+.watch li .none::before{background:#a3a7c2}
+.watch p:empty{display:none}
+.watch form{margin-top:12px;align-items:center}
+.watch input[type=number]{width:100px;flex:none;min-width:0}
+.watch .grow{flex:0 1 560px}
+.watch :is(select,[name=path]){flex:1;min-width:0}
+.watch h4{margin-top:20px;color:#1b1f42;font-weight:600}
+.watch [data-line]{cursor:pointer;min-height:1.7em;white-space:pre}
+.watch [data-line]::before{content:attr(data-line);display:inline-block;min-width:3.5ch;margin-right:1.5ch;text-align:right;color:#5b5f7d}
+.watch pre{margin-top:8px}
+
+/* What a change touches */
+.touches label{margin-bottom:12px;white-space:nowrap}
+.touches select{flex:0 1 560px;min-width:0}
+.touches dl{display:grid;grid-template-columns:150px minmax(0,1fr);margin:0}
+.touches :is(dt,dd){margin:0;padding:10px 0;border-top:1px solid #e3e5ef}
+.touches dt{color:#5b5f7d}
+.touches :is(dt,li) small{display:block}
+.touches li{padding:2px 0}
+.touches dd p{margin:0!important}
+.touches details{margin:4px 0 0}
+@media(max-width:850px){.touches dl{grid-template-columns:minmax(0,1fr)}.touches dt{padding-bottom:0}.touches dd{border:0;padding-top:2px}}
 
 /* Tests */
 .page .latest{border-left:4px solid #a3a7c2;padding:2px 0 2px 20px}

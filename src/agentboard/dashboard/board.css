@@ -88,6 +88,7 @@ pre span{display:block;min-width:100%;width:max-content;padding:0 12px}
 .messages:not(:has(>:not([hidden],:empty))){display:none}
 #error,#failure{color:#ad2337;margin:12px 0}
 #error:empty{display:none}
+.tools #error{flex-basis:100%;margin:10px 0 0}
 .notice{background:#fff0d6;color:#6d3c05;border:1px solid #d9a860;border-radius:10px;margin:12px 0;padding:10px 18px}
 #stale{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #warnings{padding-left:34px}
@@ -98,7 +99,7 @@ pre span{display:block;min-width:100%;width:max-content;padding:0 12px}
 
 /* Details slide over the board, so the board stays in view */
 #detail{position:fixed;z-index:2;inset:0 0 0 auto;width:min(980px,72vw);overflow:auto;overscroll-behavior:contain;background:#fff;box-shadow:-12px 0 40px #0b0e2a4d;padding:0 32px 40px;animation:slide .22s cubic-bezier(.2,.8,.3,1)}
-#detail .tools{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;margin:0 -32px;padding:12px 32px;background:#fff;border-bottom:1px solid #e3e5ef}
+#detail .tools{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:0 12px;justify-content:space-between;margin:0 -32px;padding:12px 32px;background:#fff;border-bottom:1px solid #e3e5ef}
 #review>h2:first-child{margin-top:24px}
 @keyframes slide{from{transform:translateX(60px);opacity:0}}
 @media(max-width:850px){
@@ -132,6 +133,8 @@ pre span{display:block;min-width:100%;width:max-content;padding:0 12px}
 .run .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(295px,30%);gap:26px 56px}
 .run .dark .row{font-size:14px}
 .run footer{margin-top:15px}
+.run details[data-more]{border:0;border-radius:0;margin-top:0}
+.run [data-more]>summary{background:none;padding:4px 0;font:inherit;font-size:13px;width:max-content;color:#2c3a9e}
 .run progress{width:100%;height:7px;appearance:none;margin:7px 0 14px;border:none}
 .run progress::-webkit-progress-bar{background:#e8eaf4;border-radius:4px}
 .run progress::-webkit-progress-value{background:#4b539c;border-radius:4px}

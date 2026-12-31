@@ -51,6 +51,8 @@ FINDINGS = module("pages/findings.js", LINKS)
 LINKS |= {
     "/overview/overview.js": OVERVIEW, "/pages/charts.js": CHARTS, "/pages/findings.js": FINDINGS,
 }  # fmt: skip
+LINKS["/pages/watch.js"] = module("pages/watch.js", LINKS)
+LINKS["/pages/impact.js"] = module("pages/impact.js", LINKS)
 PAGES = ("decisions", "code", "tests", "skills", "usage")
 MODULES = [OVERVIEW, *(module(f"pages/{name}.js", LINKS) for name in PAGES)]
 
@@ -96,6 +98,54 @@ class Overview(unittest.TestCase):
         self.assertIn("You agreed on (REQ-01) Keep SGD", text)
         self.assertIn('data-blocked="bench-gpu"', html)
         self.assertIn("Implementation 8,160", text)
+
+    def test_what_you_agreed(self):
+        project = example()
+        [entry] = project["requirements"]
+        accepted = dict(entry["accepted"], version=2, text="<i>AdamW</i> allowed")
+        entry.update(accepted=accepted, history=[*entry["history"], accepted])
+        html = draw(project)
+        for part in ("1 earlier version", "Version 1, accepted", "Version 2, accepted", "Add a requirement",
+                     "REQ-01@1 “Keep SGD” Changed since: “<i>AdamW</i> allowed” (@2)"):  # fmt: skip
+            self.assertIn(part, words(html))
+        self.assertNotIn("<i>AdamW", html)
+        for item in project["items"]:
+            item["requirements"] = item["requirements"] and ["requirement:REQ-01"]
+        text = words(draw(project))
+        self.assertIn("Cited REQ-01 without a version.", text)
+        self.assertIn("Conflicts with an unclear requirement", text)
+        self.assertNotIn("Conflicts with what you agreed", text.split("How far each task")[0])
+        self.assertNotIn("You agreed on", text)
+        project.update(requirements=[], items=[])
+        self.assertIn("Write down what must stay true", words(draw(project)))
+
+    def test_checks_name_their_basis(self):
+        project = example()
+        step = project["proof"][0]["steps"][4]
+        step.update(state="proven", summary="Accepted", basis="human")
+        text = words(draw(project))
+        for part in ("How far each task is checked", "does not mean that the code is right", "Accepted No decision to review Decided by you"):
+            self.assertIn(part, text)
+        self.assertIn("+40 −0 Measured", text)
+        self.assertNotRegex(text.lower(), r"\bpro(ven|of)\b")
+
+    def test_project_rules(self):
+        project = example()
+        self.assertNotIn("Your project rules", words(draw(project)))
+        run = dict(run="a1b2c3d4e5f6", detail="<i>x</i>", basis="observed", files=["a"], sources=[])
+        project["rules"].update(changed_by=["0f1e2d3c4b5a"], rules=[dict(
+            text="<i>Guide</i>", when="src/**", skill="cuda", tests=None, runs=[
+                dict(run, result="mismatch", ref="item:finding/1"), dict(run, result="followed", ref="skills"),
+                dict(run, result="unknown", basis="unknown", ref="run:a1b2c3d4e5f6"), dict(run, result="mismatch", ref="skills")])])
+        html = draw(project)
+        text = words(html)
+        for part in ("Possible mismatch in Fix training", "Followed in", "Not enough evidence in", "1 earlier run, 1 with a possible mismatch",
+                     ".agentboard.toml changed during Write the FFT kernel", "<i>x</i> (observed)."):  # fmt: skip
+            self.assertIn(part, text)
+        self.assertIn('data-open="item:finding/1"', html)
+        self.assertNotIn("<i>Guide", html)
+        project["rules"].update(problem="It is <b>broken</b>", rules=[], changed_by=[])
+        self.assertIn("It is &lt;b&gt;broken&lt;/b&gt;.", draw(project))
 
     def test_code_joins_the_report_about_it(self):
         project = example()
@@ -166,12 +216,54 @@ class Overview(unittest.TestCase):
         self.assertIn("0 tokens reported", text)
         self.assertIn("bot 0", text)
 
+    def test_skill_order_says_no_more_than_was_seen(self):
+        def page(**use):
+            project = example()
+            project["skill_log"][0].update(dict(basis="observed", ready=[], late=[], unseen=[]) | use)
+            return words(draw(project))
+
+        text = page(unseen=["a.py", "b.py", "c.py"])
+        self.assertIn("3 files changed in ways the hook could not see, so the order is unknown: a.py , b.py , c.py", text)
+        self.assertIn("Order unknown", text)
+        for claim in ("Loaded before", "Loaded after", "Too late", "In time"):
+            self.assertNotIn(claim, text)
+        mixed = page(ready=["b.py"], unseen=["c.py"])
+        self.assertIn("Loaded before the edits that were seen, the rest is unknown", mixed)
+        self.assertIn("In time for the first seen edit of b.py", mixed)
+        self.assertIn("Whether other files changed is unknown", page(unseen=None))
+        # An agent's report is not a load the hook saw.
+        reported = page(basis="reported", ready=["a.py"], unseen=None)
+        self.assertIn("Reported before the file changed", reported)
+        self.assertNotIn("Load seen", reported)
+
+    def test_watched_code_and_its_state(self):
+        project = example()
+        same = {"needs_you": False, "places": None, "version": "v", "start": 1, "end": 2}
+        lines = {"kind": "lines", "start": 1, "end": 2}
+        states = (
+            ({}, "Unchanged since you selected it."),
+            (dict(needs_you=True), "Changed since you selected it."),
+            (dict(needs_you=True, review=dict(UNREVIEWED, state="accepted", freshness="stale")), "Changed since your review."),
+            (dict(status="moved", start=8, end=9), "Moved to lines 8–9. The text is the same."),
+            (dict(status="unavailable", places=2, needs_you=True), "Ambiguous. The text you selected is now in 2 places"),
+            (dict(status="missing", version="missing", needs_you=True), "Gone. The file no longer exists."),
+            (dict(status="unavailable", needs_you=True), "Unknown. The code cannot be read"),
+        )  # fmt: skip
+        for fields, expected in states:
+            with self.subTest(expected):
+                project["targets"] = [target("main") | same | dict(selector=lines) | fields]
+                html = draw(project)
+                self.assertIn(expected, words(html))
+                again = fields.get("places") or fields.get("status") in ("moved", "missing") or fields.get("needs_you") and "status" not in fields
+                self.assertEqual("data-again=" in html, bool(again))
+                self.assertIn('data-stop="loop"', html)
+
     def test_project_text_is_escaped(self):
         def poison(value, key=None):
             if isinstance(value, dict):
                 return {k: poison(v, k) for k, v in value.items()}
             if isinstance(value, list):
-                named = key in ("failures", "alternatives", "available_skills", "ready", "late")
+                named = key in ("failures", "alternatives", "available_skills", "ready", "late", "unknown", "unseen")
                 return [poison(v, "text" if named else None) for v in value]
             text = ("title", "summary", "reason", "question", "next_action", "result", "agent",
                     "path", "text", "status", "name", "task", "worktree", "skill", "model",

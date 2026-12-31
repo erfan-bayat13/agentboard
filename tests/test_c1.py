@@ -1,6 +1,7 @@
 """Checks without a model: code rules, measured tests, skill and usage adapters."""
 
 import contextlib
+import functools
 import io
 import json
 import subprocess
@@ -12,6 +13,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 from agentboard import analysis, demo, hook, proof, statusline, testrun
@@ -44,6 +46,8 @@ class RuleTest(unittest.TestCase):
         two = test("    assert f(1)\n    assert f(2)\n")
         self.assertIn("assertions-removed", rules(two, test("    assert f(1)\n")))
         self.assertIn("no-assertion", rules({}, test("    f(1)\n")))
+        self.assertIn("no-assertion", rules({}, test("    assert True\n")))
+        self.assertNotIn("no-assertion", rules({}, test("    try:\n        f(1)\n    except E:\n        return\n    assert False\n")))
         self.assertIn("test-removed", rules(two, tree(tests__test_a="x = 1\n")))
         self.assertIn("test-removed", rules(two, {}))
         self.assertEqual(rules(two, two), [])
@@ -143,7 +147,7 @@ class TestRunTest(Repository):
 
 class HookTest(Repository):
     def call(self, tool, given, agent="claude-code", **more):
-        data = dict(cwd=str(self.root), session_id="s", tool_name=tool, tool_input=given, **more)
+        data = dict(cwd=str(self.root), session_id="s", tool_name=tool, tool_input=given) | more
         return hook.update(json.dumps(data), agent)
 
     def edit(self, path, **more):
@@ -160,6 +164,55 @@ class HookTest(Repository):
         self.assertEqual((use["skill"], use["basis"]), ("design", "observed"))
         self.assertEqual((use["late"], use["ready"]), (["a.py"], ["b.py"]))
         self.assertNotIn("SECRET", json.dumps(board.records()))
+
+    def test_changes_the_hook_cannot_see_have_no_order(self):
+        """The four cases of an edit tool or a shell, before or after the skill load."""
+        def shell():
+            subprocess.run("echo 'x = 9' > a.py", shell=True, cwd=self.root, check=True)
+            self.assertEqual(self.call("Bash", dict(command="echo 'x = 9' > a.py")), [])
+
+        def edit():
+            self.put("a.py", "x = 2\n")
+            self.edit("a.py")
+
+        def load():
+            self.call("Skill", dict(skill="design"), tool_use_id=str(len(board.records())))
+
+        board = Board(self.root)
+        cases = (
+            ((edit, load), [], ["a.py"], []), ((load, edit), ["a.py"], [], []),
+            ((shell, load), [], [], ["a.py"]), ((load, shell), [], [], ["a.py"]),
+        )  # fmt: skip
+        for number, (steps, ready, late, unseen) in enumerate(cases):
+            with self.subTest(number):
+                self.git("checkout", ".")
+                times = [f"2030-01-0{number + 1}T0{hour}:00:00+00:00" for hour in range(3)]
+                run = board.start("Task", at=times[0])
+                with mock.patch("agentboard.board.now", return_value=times[1]):
+                    data = dict(session_id=str(number))
+                    with mock.patch.object(self, "call", functools.partial(self.call, **data)):
+                        for step in steps:
+                            step()
+                board.finish(run, at=times[2])
+                use = project(board)["skill_log"][0]
+                self.assertEqual((use["run"], use["basis"]), (run, "observed"))
+                self.assertEqual((use["ready"], use["late"], use["unseen"]), (ready, late, unseen))
+                self.assertEqual(use["unknown"], [])
+
+    def test_a_later_run_records_its_own_edits(self):
+        board = Board(self.root)
+        first = board.start("One")
+        self.assertEqual(self.edit("a.py"), self.edit("a.py"))
+        board.finish(first)
+        board.start("Two")
+        self.edit("a.py")
+        self.assertEqual(len([r for r in board.records() if r["body"]["type"] == "edit"]), 2)
+
+    def test_without_one_run_other_changes_are_unknown(self):
+        board = Board(self.root)
+        self.put("a.py", "x = 3\n")
+        self.call("Skill", dict(skill="design"), tool_use_id="1")
+        self.assertIsNone(project(board)["skill_log"][0]["unseen"])
 
     def test_ways_to_read_a_skill(self):
         Board(self.root)
@@ -229,13 +282,59 @@ class ProofTest(Repository):
         (task,) = project(self.board)["proof"]
         return {step["key"]: step["state"] for step in task["steps"]}, task
 
-    def measure(self, code="pass"):
-        testrun.run(self.board, [sys.executable, "-c", code], run=self.run_id)
+    def measure(self, code="pass", missed=(), files=("a.py",), **options):
+        """Run a command that writes a made-up coverage report. `files=None` writes none."""
+        report = Path(self.enterContext(tempfile.TemporaryDirectory())) / "coverage.json"
+        if files is not None:
+            data = dict(totals=dict(percent_covered=90), files={f: dict(missing_lines=list(missed)) for f in files})
+            code = f"open({str(report)!r}, 'w').write({json.dumps(data)!r}); {code}"
+            options["coverage_file"] = report
+        with contextlib.redirect_stderr(io.StringIO()):
+            testrun.run(self.board, [sys.executable, "-c", code], **dict(dict(run=self.run_id), **options))
+
+    def pass_step(self):
+        step = self.steps()[1]["steps"][3]
+        return step["state"], step["summary"], step["detail"]
+
+    def test_a_pass_says_what_it_is_known_to_reach(self):
+        here = "Measured on this code. "
+        self.measure()
+        self.assertEqual(self.pass_step(), ("proven", "Passed", here + "Every changed line that can run was reached"))
+        self.measure(files=None)
+        self.assertEqual(self.pass_step(), ("weak", "Passed", here + "No coverage recorded, so what it reaches is unknown"))
+        self.measure(missed=[2])
+        self.assertEqual(self.pass_step(), ("weak", "Passed", here + "1 changed line not reached"))
+        self.measure(files=["tests/test_a.py"])  # a.py was never imported
+        words = here + "1 changed file not in the coverage, so what it reaches there is unknown"
+        self.assertEqual(self.pass_step(), ("weak", "Passed", words))
+        self.assertEqual(project(self.board)["tests"]["measured"][0]["not_in_coverage"], ["a.py"])
+
+    def test_a_weak_test_never_looks_like_a_full_check(self):
+        self.put("tests/test_a.py", "def test_f():\n    assert True\n")
+        self.measure()
+        state, _, detail = self.pass_step()
+        self.assertEqual(state, "weak")
+        self.assertIn("1 thing worth a look in the tests", detail)
+
+    def test_no_coverage_is_needed_if_no_code_changed(self):
+        self.put("a.py", "def f():\n    return 1\n")
+        self.put("README.md", "x\n")
+        self.measure(files=None)
+        self.assertEqual(self.pass_step()[::2], ("proven", "Measured on this code. No code file changed"))
+
+    def test_coverage_against_another_start_is_unknown(self):
+        self.board.finish(self.run_id)
+        self.run_id = self.board.start("Return four", ["a.py"], [], "t")
+        self.put("a.py", "def f():\n    return 4\n")
+        self.measure(run=None, thread="t")
+        step = project(self.board)["proof"][0]["steps"][3]
+        self.assertEqual((step["state"], step["detail"]), ("weak", "Measured on this code. Coverage was not compared with the start of this task"))
 
     def review(self, state, versioned=True):
         for item in project(self.board)["items"]:
             if item["kind"] in ("decision", "assessment"):
-                self.board.review(self.run_id, item["id"], state, "", versioned and item["version"] or None)
+                last = item["answers"][0]["id"] if item["answers"] else None
+                self.board.review(self.run_id, item["id"], state, "", versioned and item["version"] or None, last)
 
     def test_claims_prove_nothing(self):
         states, task = self.steps()
@@ -264,8 +363,9 @@ class ProofTest(Repository):
 
         def answer(state, version=None):
             whole = self.steps()[1]["acceptance"]
+            last = whole["answers"][0]["id"] if whole["answers"] else None
             data = dict(item=whole["item"], version=version or whole["version"], state=state)
-            return accept(data)
+            return accept(data | dict(seen=last))
 
         with self.assertRaises(Conflict):
             answer("accepted", "old")
@@ -283,6 +383,80 @@ class ProofTest(Repository):
         self.assertIsNone(self.steps()[1]["acceptance"])  # the decision needs its own answer
         with self.assertRaises(Conflict):
             accept(dict(item=whole["item"], version=whole["version"], state="accepted"))
+
+    def propose(self, text, base=None, name="REQ-01"):
+        return self.board.record(dict(v=2, type="requirement_proposal", source="reported", agent="bot",
+                                      requirement=name, kind="constraint", text=text, base_version=base))
+
+    def agree(self, *args, **fields):
+        proposal = self.propose(*args, **fields)
+        self.board.record(dict(v=2, type="requirement_decision", source="human", proposal=proposal, state="accepted"))
+
+    def cites(self, *refs, run=None, **fields):
+        """The proof line of a run that reports one decision citing `refs`."""
+        body = dict(dict(type="decision", summary="Pick"), **fields)
+        self.board.record(dict(body, v=2, source="reported", agent="bot", run=run or self.run_id,
+                               requirements=list(refs)))
+        return self.details()[run or self.run_id]
+
+    def details(self):
+        return {task["run"]: [step["detail"] for step in task["steps"][:2]] for task in project(self.board)["proof"]}
+
+    def test_the_cited_version_survives_an_amendment(self):
+        self.agree("Keep SGD")
+        old = "You agreed: Keep SGD (REQ-01@1)"
+        self.assertEqual(self.cites("requirement:REQ-01@1")[0], old)
+        self.propose("AdamW allowed", 1)
+        self.assertEqual(self.details()[self.run_id][0], old)  # a proposal changes nothing
+        self.agree("AdamW allowed", 1)
+        changed = old + ". Changed since: AdamW allowed (@2)"
+        self.assertEqual(self.details()[self.run_id][0], changed)
+        later = self.board.start("Use AdamW", ["a.py"], [], None)
+        self.assertEqual(self.cites("requirement:REQ-01@2", run=later)[0], "You agreed: AdamW allowed (REQ-01@2)")
+        self.assertEqual(self.details()[self.run_id][0], changed)
+
+    def test_several_citations_keep_their_own_text(self):
+        self.agree("Keep SGD")
+        self.agree("Use float32", name="REQ-02")
+        self.agree("AdamW allowed", 1)
+        self.assertEqual(
+            self.cites("requirement:REQ-01@1", "requirement:REQ-02@1", "requirement:REQ-01@1")[0],
+            "You agreed: Keep SGD (REQ-01@1). Changed since: AdamW allowed (@2). You agreed: Use float32 (REQ-02@1)",
+        )
+
+    def test_an_unclear_citation_is_never_an_agreement(self):
+        self.agree("Keep SGD")
+        self.agree("AdamW allowed", 1)
+        self.propose("Any optimizer", 2)
+        self.propose("Use float32", name="REQ-02")
+        rejected = self.propose("Use float16", name="REQ-03")
+        self.board.record(dict(v=2, type="requirement_decision", source="human", proposal=rejected, state="rejected"))
+        nothing = "which is not an open or accepted requirement"
+        for ref, words in {
+            "requirement:REQ-01": "Cited REQ-01 without a version",
+            "requirement:REQ-01@": "Cited REQ-01 without a version",
+            "REQ-01": "Cited REQ-01 without a version",
+            "requirement:REQ-09@1": f"Cited REQ-09@1, {nothing}",
+            "requirement:REQ-03@1": f"Cited REQ-03@1, {nothing}",
+            "requirement:REQ-01@9": "Cited REQ-01@9, a version that was never accepted",
+            "requirement:REQ-01@3": "Cited REQ-01@3, a version that was never accepted",  # only proposed
+            "requirement:REQ-01@0": "Cited REQ-01@0, a version that was never accepted",
+            "requirement:REQ-01@x": "Cited REQ-01@x, a version that was never accepted",
+            "requirement:REQ-02@1": "Cited REQ-02@1, but REQ-02 was never accepted",
+        }.items():
+            with self.subTest(ref):
+                run = self.board.start("Task", ["a.py"], [], None)
+                asked, chose = self.cites(ref, run=run, type="assessment", verdict="consistent")
+                self.assertEqual(asked, words)
+                self.assertEqual(chose, "Matches an unclear requirement, says the reviewer")
+
+    def test_a_verdict_names_what_it_was_compared_with(self):
+        self.agree("Keep SGD")
+        for refs, words in (([], "the request"), (["requirement:REQ-01@1"], "what you agreed"),
+                            (["requirement:REQ-01@1", "requirement:REQ-01"], "an unclear requirement")):  # fmt: skip
+            run = self.board.start("Task", ["a.py"], [], None)
+            chose = self.cites(*refs, run=run, type="assessment", verdict="conflict")[1]
+            self.assertEqual(chose, "Conflicts with " + words)
 
     def test_work_without_a_task_stops_at_the_request(self):
         with self.board.connect() as db:
@@ -303,7 +477,8 @@ class ProofTest(Repository):
         self.measure()
         (task,) = project(self.board)["proof"]
         tested = task["steps"][3]
-        self.assertEqual((tested["state"], tested["detail"]), ("weak", "Another check failed before"))
+        self.assertEqual(tested["state"], "weak")
+        self.assertTrue(tested["detail"].endswith(". Another check failed before"), tested)
         self.say("test", summary="GPU passes", outcome="passed", tests=["gpu"])
         self.measure()
         self.assertEqual(self.steps()[0]["tested"], "proven")
@@ -321,6 +496,7 @@ class ShowcaseTest(unittest.TestCase):
             page = project(demo.showcase(Path(folder) / "demo"))
         self.assertEqual({item["rule"] for item in page["items"] if item["kind"] == "finding"}, {
             "dependency", "swallowed-error", "assertions-removed", "no-assertion", "test-removed", "similar-tests",
+            "project-rule",
         })  # fmt: skip
         self.assertEqual(len(page["tests"]["measured"]), 3)
         self.assertEqual([use["skill"] for use in page["skill_log"]], ["data-validation", "cuda-kernels"])

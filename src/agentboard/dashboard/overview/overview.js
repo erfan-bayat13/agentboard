@@ -1,5 +1,5 @@
 // The overview: one sentence, the board over time, then the decisions that wait for the user.
-import {basis, escape, text, when} from '/shared.js';
+import {against, basis, citation, escape, named, seen, text, when} from '/shared.js';
 import {connect, duration, timeline} from '/overview/timeline.js';
 
 const words = value => value ? String(value).replaceAll('_', ' ') : 'unknown';
@@ -9,7 +9,7 @@ const split = ref => { const cut = ref.indexOf(':'); return [ref.slice(0, cut), 
 const titled = (entries, id) => { const entry = entries.find(entry => entry.id === id); return entry?.title || id; };
 
 export function place({path, selector: {kind, name, start, end}}) {
-  return kind === 'function' ? `${name}() in ${path}` : kind === 'lines' ? `lines ${start}–${end} of ${path}` : path;
+  return kind === 'function' ? `${named(name)} in ${path}` : kind === 'lines' ? `lines ${start}–${end} of ${path}` : path;
 }
 
 // What waits for the user. A report and the critical code it is about share one entry.
@@ -46,7 +46,7 @@ function heldUp(id, project) {
 
 // Decisions
 
-const verdicts = {conflict: 'Conflicts with what you agreed', unclear: 'May not match what you agreed', consistent: 'Matches what you agreed'};
+const verdicts = {conflict: 'Conflicts with', unclear: 'May not match', consistent: 'Matches'};
 const kinds = {question: 'An agent is waiting for your answer', waiting: 'An agent is waiting for you', scope: 'Changed outside the agreed scope', code: 'Your critical code changed', proposal: 'A requirement is waiting for your approval', decision: 'An agent decision changed after your review'};
 const gone = {missing: 'is no longer there', unavailable: 'cannot be read'};
 
@@ -75,9 +75,11 @@ function figure(entry, {project, slot, actions}) {
   }
   const file = entry.item?.files[0], target = entry.targets[0];
   if (entry.kind === 'scope' && file && entry.item.run?.value || target || file && entry.item.run?.value) return slot(async () => {
-    const found = target && !entry.item ? await actions.code(target.id, target.worktree)
+    let found = target && !entry.item ? await actions.code(target.id, target.worktree)
       : (await actions.run(entry.item.run.value)).files.find(other => other.path === (target?.path ?? file.path));
-    return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : '<p class="fine">No diff is available for this file.</p>';
+    // Without a run, work is compared with the last commit.
+    if (target && !found?.run && !found?.diff) found = await actions.diff(target.worktree, target.path).catch(() => null);
+    return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : `<p class="fine">${escape(found?.note ?? 'No diff is available for this file.')}</p>`;
   });
   return '';
 }
@@ -85,8 +87,7 @@ function figure(entry, {project, slot, actions}) {
 function quote(entry, project) {
   if (entry.kind === 'proposal') return `${entry.accepted ? `<div><span>You accepted</span><q>${escape(entry.accepted.text)}</q></div>` : ''}<div><span>Proposed</span><q>${escape(entry.proposal.text)}</q></div>`;
   return (entry.item?.requirements ?? []).map(ref => {
-    const [id, version] = split(ref)[1].split('@');
-    const said = project.requirements.find(other => other.id === id)?.history.find(other => String(other.version) === version);
+    const {id, said} = citation(ref, project);
     return said ? `<div><span>You agreed on (${escape(id)})</span><q>${escape(said.text)}</q></div>` : '';
   }).join('');
 }
@@ -94,16 +95,17 @@ function quote(entry, project) {
 function card(entry, context) {
   const {project} = context, {item, targets} = entry;
   const several = targets.length > 1 ? ` in ${list(targets.map(target => escape(target.worktree)))}` : '';
-  const title = item?.summary ?? (entry.kind === 'code' ? `${place(targets[0])} ${gone[targets[0].status] ?? 'changed'}` : entry.kind === 'proposal' ? entry.proposal.text : titled(project.threads, entry.thread));
+  const title = item?.summary ?? (entry.kind === 'code' ? `${place(targets[0])} ${targets[0].places ? 'now matches several places' : gone[targets[0].status] ?? 'changed'}` : entry.kind === 'proposal' ? entry.proposal.text : titled(project.threads, entry.thread));
   const failed = item?.kind === 'question' && project.tests.reports.filter(report => report.thread === entry.thread).at(-1);
   const notes = [
     item && targets.length ? `This also changed <b>${escape(place(targets[0]))}</b>${several}, which you marked as critical.` : several && `Changed${several}.`,
     failed && failed.outcome.value === 'failed' && `Last test: ${escape(failed.summary)}`,
+    ...(item?.requirements ?? []).map(ref => citation(ref, project).problem).filter(Boolean).map(problem => escape(problem) + '.'),
     item?.requirement_current === false && 'This cites an earlier version of the requirement.',
     entry.proposal?.outdated && 'Outdated. You can only reject it.', answered((item ?? targets[0])?.review ?? {})].filter(Boolean);
   const quoted = quote(entry, project), action = {question: 'Answer', proposal: 'Decide', waiting: 'Open thread'}[entry.kind] ?? 'Review';
   return `<article class="decision ${quoted && entry.kind !== 'proposal' ? 'versus' : ''}"><span class="number" aria-hidden="true">${entry.number}</span>
-    <p class="kind">${verdicts[item?.verdict] ?? kinds[entry.kind] ?? 'Needs a look'}</p><h3>${escape(title)}</h3>
+    <p class="kind">${verdicts[item?.verdict] ? `${verdicts[item.verdict]} ${against(item, project)}` : kinds[entry.kind] ?? 'Needs a look'}</p><h3>${escape(title)}</h3>
     <div class="figure">${quoted ? `<div class="quotes">${quoted}</div>` : ''}${figure(entry, context)}</div>
     ${notes.map(note => `<p>${note}</p>`).join('')}
     <footer><button class="primary" data-open="${escape(entry.ref)}">${action}</button>
@@ -141,8 +143,9 @@ function log(project) {
   }).join('')}</tbody></table></details>`;
 }
 
-// How far each task is proven: a line that is solid only as long as the proof holds.
-const proofWords = {proven: 'Proven', weak: 'Not enough proof', broken: 'Contradicted', missing: 'Missing', given: ''};
+// How far each task is checked: a line that is solid up to the first step that is not. A check says nothing about correctness.
+const legend = {proven: 'Measured, or decided by you', weak: 'Only claimed, partly known or out of date', broken: 'Contradicted', missing: 'Nothing known'};
+const checkWords = ({state, basis}) => state === 'proven' ? basis === 'human' ? 'Decided by you' : 'Measured' : legend[state];
 const columns = {asked: 'You asked', chose: 'Agent chose', changed: 'Changed', tested: 'Tested', you: 'You'};
 const marks = {
   proven: '<circle r="9"/><path class="sign" d="M-4 0l3 3l5-6"/>', weak: '<circle class="open" r="8"/><path class="half" d="M0-8A8 8 0 0 0 0 8Z"/>',
@@ -152,12 +155,12 @@ function proofStep(step, held, whole) {
   const text = escape(step.summary), page = {tests: '/#tests', code: '/#code'}[step.ref];
   const label = page ? `<a href="${page}">${text}</a>` : step.ref ? `<button class="link" data-open="${escape(step.ref)}">${text}</button>` : text;
   return `<li class="${escape(step.state)} ${held ? 'held' : ''}"><svg viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true">${marks[step.state] ?? marks.missing}</svg>
-    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${proofWords[step.state] ? `<span class="unseen">${proofWords[step.state]}</span>` : ''}${whole ? accept(whole) : ''}</div></li>`;
+    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${checkWords(step) ? `<span class="unseen">${checkWords(step)}</span>` : ''}${whole ? accept(whole) : ''}</div></li>`;
 }
 
-function accept({item, version, review}) {
+function accept({item, review}) {
   const done = review.state === 'accepted' && review.freshness === 'current';
-  return `<button class="accept" data-accept="${escape(item)}" data-version="${escape(version)}" data-state="${done ? 'pending' : 'accepted'}">${done ? 'Undo' : 'Accept this task'}</button>`;
+  return `<button class="accept" data-accept="${escape(item)}" data-state="${done ? 'pending' : 'accepted'}">${done ? 'Undo' : 'Accept this task'}</button>`;
 }
 
 function proofRow(task) {
@@ -168,9 +171,8 @@ function proofRow(task) {
 function proof({proof: tasks}) {
   if (!tasks.length) return '';
   const whole = tasks.filter(task => !task.stops_at).length, recent = tasks.slice(0, 4), older = tasks.slice(4), key = ['proven', 'weak', 'broken', 'missing'];
-  const legend = {proven: 'measured, or decided by you', weak: 'claimed, partial or out of date', broken: 'contradicted', missing: 'nothing known'};
-  return `<h2>How far each task is proven</h2>
-    <p class="fine">${tasks.length === 1 ? `${tasks[0].run ? 'This task' : 'Your work since the last commit'} is ${whole ? '' : 'not '}proven all the way.` : whole ? `${whole} of ${tasks.length} tasks are proven all the way.` : `None of the ${tasks.length} tasks is proven all the way.`} The dark line ends where the proof does.${
+  return `<h2>How far each task is checked</h2>
+    <p class="fine">${tasks.length === 1 ? `${tasks[0].run ? 'This task' : 'Your work since the last commit'} is ${whole ? '' : 'not '}checked all the way.` : whole ? `${whole} of ${tasks.length} tasks ${whole === 1 ? 'is' : 'are'} checked all the way.` : `None of the ${tasks.length} tasks is checked all the way.`} The dark line ends at the first step that is not. A check does not mean that the code is right.${
       tasks.some(task => !task.run) ? ' Run <code>agentboard setup</code> so your agent reports tasks and decisions.' : ''}</p>
     <ul class="proof">${recent.map(proofRow).join('')}</ul>
     ${older.length ? `<details class="log" data-more="proof"><summary>${count(older.length, 'older task')}</summary><ul class="proof">${older.map(proofRow).join('')}</ul></details>` : ''}
@@ -199,7 +201,7 @@ export async function render(root, project, actions) {
   const waiting = decisions(project), pins = new Map(waiting.filter(entry => entry.item).map(entry => [entry.item.id, entry])), slots = [];
   const calls = new Map(), once = (key, start) => calls.get(key) ?? calls.set(key, start()).get(key);
   const context = {project, slot: load => `<div data-slot="${slots.push(load) - 1}"><p class="fine">Loading the change…</p></div>`,
-    actions: {run: id => once('run ' + id, () => actions.run(id)), code: (id, tree) => once(`code ${id} ${tree}`, () => actions.code(id, tree))}};
+    actions: {run: id => once('run ' + id, () => actions.run(id)), code: (id, tree) => once(`code ${id} ${tree}`, () => actions.code(id, tree)), diff: actions.diff}};
   root.innerHTML = `<div class="wide">${headline(project, waiting)}<div class="board"></div>${log(project)}
     ${proof(project)}
     <h2 id="needs">Needs you</h2>${waiting.length ? `<div class="decisions">${waiting.map(entry => card(entry, context)).join('')}</div>` : '<p class="fine">Nothing is waiting for you.</p>'}
@@ -220,7 +222,10 @@ export async function render(root, project, actions) {
   root.onchange = event => { if (event.target.name === 'every') { every = event.target.checked; paint(); root.querySelector('[name=every]').focus(); } };
   root.onclick = event => {
     const answer = event.target.closest('[data-accept]');
-    if (answer) return void actions.review({item: answer.dataset.accept, version: answer.dataset.version, state: answer.dataset.state, note: ''}).catch(() => {});
+    if (answer) {
+      const whole = project.proof.find(task => task.acceptance?.item === answer.dataset.accept).acceptance;
+      return void actions.review({item: whole.item, version: whole.version, seen: seen(whole), state: answer.dataset.state, note: ''}).catch(() => {});
+    }
     const control = event.target.closest('[data-open]');
     if (control) actions.open(control.dataset.open);
   };

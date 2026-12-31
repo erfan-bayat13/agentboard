@@ -107,8 +107,8 @@ class SelectTest(unittest.TestCase):
         for item, selector, path in (
             (binary, TRAIN, "train.py"),
             (entry("def train(:\n"), TRAIN, "train.py"),
-            (entry(K1), dict(kind="function", name="attention_scores"), "a.cu"),
-            (entry("#define N 32\n"), TRAIN, "a.cu"),
+            (entry(K1), dict(kind="function", name="attention_scores"), "a.rs"),
+            (entry(K1 + "}"), dict(kind="function", name="attention_scores"), "a.cu"),
             (entry(T1), dict(kind="lines", start=0, end=2), "train.py"),
             (entry(T1), {}, "train.py"),
         ):
@@ -285,7 +285,7 @@ class ItemTest(unittest.TestCase):
             item.keys(),
             set(
                 "id kind thread run about needs_you summary verdict requirements"
-                " requirement_current files version review basis sources".split()
+                " requirement_current files version review answers basis sources".split()
             ),
         )
 

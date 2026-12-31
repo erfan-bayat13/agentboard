@@ -5,6 +5,7 @@ See docs/dev/contract.md, "Skills, tests and tokens".
 """
 
 from .history import claim, moment, shown_at, thread_of
+from .privacy import left_out
 
 
 def usage(records, runs, state):
@@ -40,6 +41,12 @@ def tokens(records, runs, state):
     return dict(
         total=add_up(reports), by_agent=group(1), by_thread=group(2), by_phase=group(3)
     )
+
+
+def since_visit(records, runs, state, visit):
+    """Tokens reported since the last visit. Unknown without a visit or a report."""
+    new = [r for r in records if visit and r["seq"] > visit["through_seq"] and not r["imported"]]
+    return add_up(list(usage(new, runs, state)))
 
 
 def thread_tokens(records, runs, state):
@@ -98,8 +105,11 @@ def run_during(record, runs, evidence):
 def skill_log(records, runs, state, evidence):
     """Every skill use with the files first edited after and before it, newest first.
 
-    For a use seen by a hook, the hook also saw the edits of that session, so the
-    order is observed. For a reported use it is inferred by `timing`.
+    A hook that saw the use also saw edits made with edit tools in that session, so
+    the order of those is observed. `unseen` lists files that changed in the run without
+    a seen edit, for example through a shell command. When they changed is unknown, so
+    they are never placed before or after. For a reported use the order is inferred by
+    `timing`.
     """
     by_id, result = {run["id"]: run for run in runs}, []
     edits = [r for r in records if r["body"]["type"] == "edit"]
@@ -113,21 +123,37 @@ def skill_log(records, runs, state, evidence):
             event="event:" + record["id"], skill=body["skill"], agent=body.get("agent"),
             at=shown_at(record), basis=body["source"], run=run and run["id"],
             thread=body.get("thread") or (run and run["thread"]),
-            ready=[], late=[], unknown=[], edits=[],
+            ready=[], late=[], unknown=[], edits=[], unseen=None,
         )  # fmt: skip
         if seen:
             for edit in edits:
                 same = all(edit["body"].get(k) == body.get(k) for k in ("session", "agent"))
+                path = edit["body"]["files"][0]
+                if path in entry["ready"] + entry["late"]:
+                    continue  # edited again in a later run
                 if same and body.get("session") and edit["worktree"] == record["worktree"]:
-                    path = edit["body"]["files"][0]
                     entry["ready" if edit["seq"] > record["seq"] else "late"].append(path)
                     entry["edits"].append(dict(path=path, at=shown_at(edit)))
+            if run and evidence[run["id"]]["current"] is not None:
+                entry["unseen"] = unseen(run, evidence[run["id"]], edits)
         else:
             for path in dict.fromkeys(body.get("files") or []):
                 order = timing(record, path, records, evidence.get(body.get("run")))["value"]
                 entry[{"before": "ready", "after": "late"}.get(order, "unknown")].append(path)
         result.append(entry)
     return result
+
+
+def unseen(run, proof, edits):
+    """Files this run changed without an edit the hook saw while the run was open."""
+    start, end = moment(run["started"]), proof["finished"] and moment(proof["finished"])
+    seen = {
+        edit["body"]["files"][0]
+        for edit in edits
+        if edit["worktree"] == run["worktree"]
+        and start <= moment(edit["received_at"]) and (not end or moment(edit["received_at"]) <= end)
+    }  # fmt: skip
+    return [file["path"] for file in proof["files"] if file["path"] not in seen]
 
 
 def available_skills(trees, home):
@@ -170,7 +196,8 @@ def timing(record, path, records, run):
         return unknown
     if change:
         return claim("before", "inferred", [skill, "event:" + change["id"]])
-    if run.get("current") is not None and digest(run["current"]) != start:
+    current = run.get("current")
+    if current is not None and not left_out(current, path) and digest(current) != start:
         return claim("before", "inferred", [skill])
     return unknown
 

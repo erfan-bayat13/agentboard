@@ -110,7 +110,7 @@ agentboard test --junit report.xml --coverage coverage.json -- \
 
 `agentboard test` returns the exit code of your command. Counts and coverage need the reports that the test tool writes during that run.
 
-**Skills.** `agentboard hook` reads the JSON of an agent's tool hook. It stores which skill was read and the first time a session edits each file. It stores no prompt, command or file content, and does nothing in a repository that does not use AgentBoard. `agentboard setup` turns it on for Claude Code.
+**Skills.** `agentboard hook` reads the JSON of an agent's tool hook. It stores which skill was read and the first time an edit tool changes each file in a task. Files changed by shell commands or scripts are not seen. The Skills page lists them with an unknown order. The hook stores no prompt, command or file content, and does nothing in a repository that does not use AgentBoard. `agentboard setup` turns it on for Claude Code.
 
 Codex has a `PostToolUse` hook too. Use `agentboard hook --agent codex` there.
 

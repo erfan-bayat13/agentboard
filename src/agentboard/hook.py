@@ -1,7 +1,8 @@
 """Optional adapter for the documented tool hooks of Claude Code and similar agents.
 
 After a tool call the agent runs `agentboard hook` and passes it a JSON object. Two
-things are kept: which skill was read, and the first time a session edits each file.
+things are kept: which skill was read, and the first time a session edits each file in
+a run. Files changed by shell commands or scripts are not seen.
 No prompt, reasoning, command or file content is stored.
 """
 
@@ -52,6 +53,16 @@ def inside(path, root, cwd):
     return full.relative_to(root).as_posix() if full.is_relative_to(root) else None
 
 
+def open_runs(board):
+    """Runs of this worktree that are not finished."""
+    with board.connect() as db:
+        return [row[0] for row in db.execute(
+            """SELECT id FROM runs WHERE worktree=? AND NOT EXISTS (SELECT 1 FROM records
+            WHERE run=runs.id AND json_extract(body,'$.type')='finish') ORDER BY id""",
+            (board.worktree,),
+        )]  # fmt: skip
+
+
 def update(text, agent):
     """Store what one tool call shows. Return the IDs of the stored events."""
     data = json.loads(text)
@@ -70,7 +81,8 @@ def update(text, agent):
 
     root = board.root.resolve()
     paths = filter(None, (inside(path, root, cwd) for path in edited))
+    runs = open_runs(board) if edited else []
     call = data.get("tool_use_id") or data.get("prompt_id")
     return [store("skill", call, name, skill=name) for name in read] + [
-        store("edit", board.worktree, path, files=[path]) for path in paths
+        store("edit", board.worktree, path, *runs, files=[path]) for path in paths
     ]

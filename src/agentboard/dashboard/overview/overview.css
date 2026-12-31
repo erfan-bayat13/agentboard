@@ -82,7 +82,7 @@
 #overview :is(th,td){padding:7px 16px 7px 0;border-bottom:1px solid #e3e5ef;text-align:left;vertical-align:top}
 #overview td:not(:nth-child(3)){white-space:nowrap;color:#5b5f7d}
 
-/* How far each task is proven */
+/* How far each task is checked */
 #overview :is(.proof,.proofline,.proof-key){list-style:none;margin:0;padding:0}
 #overview .proof{margin-top:16px}
 #overview .proof>li{padding:16px 0 18px;border-top:1px solid #d5d8e6}

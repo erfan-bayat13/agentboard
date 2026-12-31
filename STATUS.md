@@ -1,38 +1,39 @@
 # AgentBoard development briefing
 
-Updated 2026-12-31 17:10 UTC · Phase 1 (design) done · Phase 2 (core build) checked · Returned to the brief: checks without a model, tests, decisions, skills and usage
+Updated 2026-12-31 20:00 UTC · The first milestone works. The reviewed list in [TODO.md](TODO.md) is done, except what needs a person, Codex or a real project
 
-**Resume here.** Read the [dashboard plan](docs/dev/dashboard-plan.md), then the [coordinator thread](docs/dev/threads/coordinator.md). One Claude Code session coordinates. Subagents build and check the components, one thread file each.
+**Resume here.** Read [TODO.md](TODO.md) for what is open, then the [coordinator thread](docs/dev/threads/coordinator.md).
 
 ## Where the project stands
 
 | Area | State | Next step |
 | --- | --- | --- |
-| Decisions | [AB-001 to AB-020](docs/dev/decisions.md) agreed | None pending |
-| Data (B1–B6, F1) | Built, reviewed, committed | Q1-1 and Q1-2 fixed |
-| Command line and API (I1, I2) | Built, reviewed, committed | None |
-| Dashboard (U1–U4) | Second redesign: one light surface, a calm timeline, a proof line per task and pages for Decisions, Code, Tests, Skills and Usage | Get the user's opinion, then record the decision that changes AB-008 |
-| Setup | `agentboard setup` connects a project and takes it back. Turned on in this repository with `uv run agentboard`. Tests in `tests/test_c2.py` | Use the board while working here |
-| Checks without a model | Code rules, `agentboard test`, `hook`, `statusline` and `init` built. Tests in `tests/test_c1.py` | Try on a real project. Agree on the rules, then record a decision |
-| Q1 acceptance checks | 29 of 35 pass, 2 partly, 4 open | [Results](docs/dev/verification.md). Screen checks must be repeated for the new pages |
+| Decisions | [AB-001 to AB-020](docs/dev/decisions.md) agreed | The user reviews the [defaults](docs/dev/decisions.md#defaults-waiting-for-the-users-agreement) chosen for TODO.md |
+| Reviews | Refused if the code or the latest answer changed since the page loaded, on Board and Runs | None |
+| Dashboard | Board, Decisions, Code, Tests, Skills, Usage and Runs, with forms for requirements and watched code | A first reader, a screen reader |
+| Code structure | Python, C, C++ and CUDA. Impact map on the Code page | Try on a real CUDA project |
+| Stored data | Secret-like files excluded, `.agentboardignore`, `agentboard clean` | None |
+| Agents | `agentboard setup`. Checked live with [two Claude Code sessions](docs/dev/verification.md#live-provider-check--2026-12-31) | Codex |
+| Checks | 256 tests, CI on Python 3.11 and 3.14 | See whether CI passes on GitHub |
+| Release | Installs from GitHub under the MIT license | The PyPI name `agentboard` belongs to another project |
 
 Try it with `uv run agentboard demo` or `--case solo`.
 
 ## Known limits
 
-- A line range whose number of lines changes must be selected again. Functions are followed by name.
-- A scope warning shared by several runs is cleared on the project page by one review. Older run pages still show it as pending.
+- Secrets are recognized by file name only. A password in `config.py` is stored.
+- The hook sees edits made with edit tools, not files changed by shell commands. Their order is shown as unknown.
+- A skill loaded before `agentboard start` belongs to no run.
+- C, C++ and CUDA are read without a compiler. Unclear files fall back to line ranges.
+- Code can be watched only in the worktree that the page serves.
+- After a file changes, a review of a finished run and one of the live file can make each other ask again.
 - A finished run shows its frozen diff. Current file text is shown only for selected code.
-- Critical code and new requirements have no form in the dashboard yet. `POST /watch` exists without a screen.
-- The Runs page accepts a review of code that changed after the page loaded (Q1-3). The board refuses it.
 - Code rules read Python only, plus dependency files of several languages.
-- The hook adapter and the status line work in a live Claude Code session (2.1.358). Codex is untested.
-- The hook sees edits made with edit tools, not files changed by shell commands. The Skills page therefore misses those when it says what was edited before or after a skill. The Code page still shows them.
-- Nobody has tried the dashboard with a screen reader (D4-26).
+- Tokens appear only if an agent reports them.
 
 ## Git
 
-Pull requests 1 and 2 are merged into `master` as squashes. Start each new branch from the current `master`, not from a merged branch.
+Pull requests 1 to 3 are merged into `master` as squashes. Start each new branch from the current `master`, not from a merged branch. The work on TODO.md is on `judge-fixes`.
 
 ## Live reports
 

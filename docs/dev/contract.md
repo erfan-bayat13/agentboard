@@ -6,7 +6,7 @@ The user agreed on 2026-12-31 that linked worktrees share one project (Q1), and 
 
 ## Summary
 
-- Add one read endpoint, `GET /project`. It answers "what is the state of the project?" The existing `GET /data` keeps answering "what happened in this run?" and does not change.
+- Add one read endpoint, `GET /project`. It answers "what is the state of the project?" The existing `GET /data` keeps answering "what happened in this run?".
 - Everything except Git evidence comes from one append-only event sequence. Workstreams, milestones, threads, experiments and requirements are computed from it.
 - Agents are labels on events. They own nothing, so a thread or experiment survives any agent, session or provider.
 - Each claim says how it is known. A missing value is `null` with basis `unknown`, never zero.
@@ -81,9 +81,9 @@ Common body fields are `v`, `type`, `source`, `agent`, `summary`, and optional `
 | `usage` | `tokens` (delta), `phase`, `model`, `input`, `output`, `cache_read`, `cache_write`, `cost_usd` | agent |
 | `meter` | `session`, `model`, `cost_usd`, `context_percent`, `limits`: a list of `name`, `used_percent`, `resets_at`. The latest reading per session counts, unlike the deltas of `usage` | agent or `agentboard statusline` |
 | `skill` | `skill`, `session` | agent, or `agentboard hook` with source `observed` |
-| `edit` | `session`, one path in `files`. Only the first edit of a file per session and agent | `agentboard hook` |
+| `edit` | `session`, one path in `files`. Only the first edit of a file per session, agent and set of open runs. Files changed by shell commands or scripts give no event | `agentboard hook` |
 | `test` | `outcome`, `tests`, `behaviors` | agent |
-| `test`, measured | also `command`, `exit_code`, `seconds`, `code` (digest of all files), `counts`, `failures`, `coverage`, `untested`. Only with source `observed` | `agentboard test` |
+| `test`, measured | also `command`, `exit_code`, `seconds`, `code` (digest of all files), `counts`, `failures`, `coverage`, `untested`, `not_in_coverage` (changed code files the coverage report does not mention). Only with source `observed` | `agentboard test` |
 | `requirement_proposal` | `requirement`, `kind`, `text`, `base_version` | agent or human |
 | `requirement_decision` | `proposal`, `state`: `accepted` or `rejected` | human |
 | `watch` | `target`, `path`, `selector`, `active`, `selected_version` (added by the server) | human |
@@ -124,6 +124,7 @@ States:
 | `experiments` | State, times, origin, result, `code_version`, last update, `overdue` | reported, `overdue` inferred |
 | `runs` | ID, task, start, finish, thread, worktree. Details stay in `/data` | existing `runs`, thread and worktree are new |
 | `requirements` | Accepted version, history, open proposals | human and reported |
+| `next_requirement` | First `REQ` number never proposed or cited, offered for a new requirement | inferred |
 | `items` | Assessments, decisions, questions, scope warnings and gaps, with thread, run, evidence, version, review and `needs_you` | mixed |
 | `changes` | What changed since the visit | mixed |
 | `targets` | Selected critical code and its status. Source text comes from `/code` | human and observed |
@@ -173,13 +174,16 @@ There is no "on track" value (AB-015), because the absence of reported problems 
 
 ### Critical code
 
-Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `needs_you`, `basis` and `sources`. `selected_version` is the version recorded when the user selected the code.
+Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `answers`, `needs_you`, `basis`, `sources`, `start`, `end` and `places`. `start` and `end` are the current lines, or `null`. `places` counts the matches when a line block or the name of a function is ambiguous, otherwise it is `null`. `selected_version` is the version recorded when the user selected the code.
 
 Every change to selected code needs you, including code never reviewed (AB-010). `needs_you` is therefore true when `version` differs from the last reviewed version, or from `selected_version` if there is no review. Unchanged code does not need you.
 
 - **Deleted or unreadable code** needs you once. Its `version` starts with `missing` or `unavailable`, so it can be reviewed like any other change, and the next change alerts again.
-- **Line ranges** are found again after they move, using the text last accepted in that worktree or else the selected text. If the text matches several places the target is `unavailable`.
-- **Worktrees.** A target is listed where it was selected, and in other worktrees when it needs you there. A worktree that never had the file raises no alert. If the worktree where it was selected was removed, the target is followed in `main`.
+- **Line ranges** are found again after they move, using the text last accepted in that worktree or else the selected text. If the text matches several places the target is `unavailable` with `places` set, and none of them is followed. A new selection must be unique in its file. Otherwise its copy would be followed without a word once the selected lines are deleted.
+- **Functions in C, C++ and CUDA** are found by a scanner without a compiler, so names and lines are approximate. A name that occurs once stands alone. An overload is named with its parameters, such as `blur(float *a, int n)`. If a name later fits several functions, the target is `unavailable` with `places` set. If the structure of the file is not clear, it is `unavailable`. The scanner never guesses.
+- **Selecting again** makes a new target that replaces the old one, so reviews of the old text cannot apply to it.
+- **Stopping and undo.** Watching a stopped target again without a `path` restores the original selection, its baseline and its reviews. A change made in between still needs you.
+- **Worktrees.** Code is selected in the worktree the page serves. A target is listed where it was selected, and in other worktrees when it needs you there. A worktree that never had the file raises no alert. If the worktree where it was selected was removed, the target is followed in `main`.
 - **Approval by content.** Accepting a version covers identical text in every worktree. A revision request does not carry over.
 
 The UI merges `items` and `targets` with `needs_you: true` into one list. Targets have no workstream, so they do not affect workstream state.
@@ -189,6 +193,14 @@ A target is reviewed like an item, with `target` and `worktree` in place of `ite
 `code_version` on an experiment is what the reporter says it ran, for example a commit ID. AgentBoard cannot verify it. When absent it is unknown, even if the launching run is known.
 
 The response contains no source text or diffs. That keeps it small and limits how far secrets in snapshots can travel.
+
+### What is not stored
+
+- **Secret-like files.** The name decides, see `privacy.py`. A snapshot holds their path, mode and a hash, never their text. The hash starts with `keyed:` and is an HMAC of the plain SHA-256 with a random key kept in the store, because the plain hash of a short secret can be guessed from a response. Trees and `observed` hashes from older versions are converted when read, and IDs or versions derived from them in finished runs are mapped, so comparisons and reviews still fit.
+- **`.agentboardignore`** leaves files out of snapshots. The ignore file itself is always in the snapshot, with its text. A run is compared without the files that either side leaves out, so adding or removing a pattern shows nothing as deleted or new. A cited or selected file that is left out is `unknown` or `unavailable`, not missing.
+- **`code.left_out[]`** has `worktree` and `files`, the number of existing files left out there. `/data` has the same number for its run as `left_out`, as counted when the run finished, or `null` if the worktree is gone.
+- **`note`** on a changed file says why it has no diff: a secret-like name, or source text removed by `agentboard clean`. It is `null` otherwise. `/code` also has `hidden`, the reason why the selected file has no text.
+- **`text_removed`** on a run in `/project`, and at the top of `/data`, is when `agentboard clean` removed its source text, or `null`. Hashes stay, so versions and reviews stay valid. If such a run changed tests, its `tested` step is at most `weak`, because weakened tests can no longer be found.
 
 ### Existing data mapping
 
@@ -206,7 +218,7 @@ The response contains no source text or diffs. That keeps it small and limits ho
 | `events[].tokens`, `summary` | `phase` is `null`. The old summary is a label, not a known phase |
 | skill event `summary` | `skill` name |
 | test event `summary` | Summary text. `outcome` is `null` because "1 smoke test passed" is prose |
-| `files`, `functions`, `diff` | Remain in `/data` |
+| `files`, `functions`, `diff` | Remain in `/data`. `kernels` lists the names in `functions` that are CUDA kernels |
 
 The run's task is not converted into a requirement. Someone must propose it and the human must accept it (AB-005).
 
@@ -222,7 +234,8 @@ requirement:REQ-01@1  <- cited by <-  assessment event  -> files[] {path, hash}
 
 - **Acceptance.** A proposal names the `base_version` it amends, or `null` for a new requirement. Accepting it creates the next version. If another version was accepted first, the server answers 409 and the proposal stays open. Old versions are never edited or removed. An agent can only propose. Each open proposal has `id`, `kind`, `text`, `base_version`, `agent`, `at`, `outdated`, `basis` and `sources`.
 - **Assessments** cite an exact requirement version. After an amendment the old assessment still points to `@1` and gets `requirement_current: false`. It is not silently re-evaluated.
-- **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version.
+- **Citations** always show the text of the cited version, followed by "Changed since" and the current text if it was amended. A citation of an unknown requirement, without a version, or of a version that was never accepted says so. It never shows the current text and never counts as an agreement.
+- **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version. For `scope/…` and `skill/…` items the ID alone decides, because several runs can share them.
 - **Target version** is the hash of the selected text, so edits elsewhere in the file do not reopen it.
 - **Evidence state** compares the hash at report time with the current one: `unchanged`, `changed`, `missing`, or `unknown` for old events with no captured hash and for files that cannot be read.
 
@@ -243,9 +256,15 @@ Reviews store hashes, not the reviewed text. The UI shows "changed since review"
 
 Returning a file to exactly the bytes that were approved makes that approval current again. The prototype already does this for scope items.
 
-`POST /review` gains an optional `version`. If it differs from the current version, answer 409 and store nothing. The old body without `version` still works for the run view.
+`POST /review` requires the `version` the page showed. If it differs from the current version, answer 409 and store nothing. Without a version the answer is 400. Reviews stored earlier without one stay readable.
 
-`/data` shows a finished run's frozen files. `/project` compares against the live working tree. The same assessment can therefore be stale in one and settled in the other. The UI should label which one it shows.
+It also takes `seen`, the ID of the latest answer the page showed, or `null` if there was none. If the latest answer is another one, answer 409, name that answer and store nothing. Leaving `seen` out means the same as `null`. This applies to items, critical code and whole tasks (`task/<run>`).
+
+**`answers`** lists every review of an item, target or whole task, newest first. Each has `id`, `state`, `freshness`, `note`, `at`, `run` and `worktree`. `worktree` is set for critical code only, where a review of the same text in another worktree is listed too. Items in `/data` carry the same `version`, `review` and `answers`.
+
+**One answer for the same change.** A `scope/…` ID is a fingerprint of the change to one file, so one review covers that change in every run that lists it. The same holds for `skill/…`. Both pages show the same answers and say when one was given in another run.
+
+`/data` shows a finished run's frozen files. `/project` compares against the live working tree. The same assessment can therefore be stale in one and settled in the other. A body with `run` is compared with the evidence of that run, so a finished run stays reviewable. The UI labels which one it shows.
 
 ## Last visit
 
@@ -271,28 +290,56 @@ The exact edit time is not known, only the first record that shows the change. T
 
 Timing is always `inferred`, because the skill access itself is still an agent's report. `loads` counts observed accesses and stays unknown until an adapter can see them. It must not be filled from reports.
 
-**Skill log.** `skill_log[]` has one entry per use, newest first. `ready` and `late` list the files first edited after and before the use, `unknown` those without a known order. With basis `observed`, a tool hook saw both the use and the edits of the same session and agent, so the order is observed. With basis `reported`, the order is the inferred timing above. `run` is filled for an observed use only if exactly one run was open in that worktree. `available_skills` names the skills kept in the repository. Loading a skill never proves that it was followed.
+**Skill log.** `skill_log[]` has one entry per use, newest first. `ready` and `late` list the files first edited after and before the use, `unknown` those without a known order. With basis `observed`, a tool hook saw both the use and the edits of the same session and agent, so the order of those edits is observed. `unseen` lists the files that changed in the run without any edit the hook saw while the run was open, for example through a shell command. When they changed is unknown, so they are never in `ready` or `late`. It is `null` for a reported use, without exactly one open run, or if the worktree is gone. A file with a seen edit may still have been changed earlier in a way the hook could not see, so the UI speaks of the first seen edit. With basis `reported`, the order is the inferred timing above. `run` is filled for an observed use only if exactly one run was open in that worktree. `available_skills` names the skills kept in the repository. Loading a skill never proves that it was followed.
 
 The hook stores the skill name, the session ID and file paths. It never stores prompts, reasoning, commands or file content.
 
-**Findings.** Items of kind `finding` come from fixed rules in `analysis.py`, without a language model. They have `rule`, `label`, `line` and `about_tests`, and never `needs_you`. Rules read Python structure, dependency manifests of several languages and comments that silence a checker. Only what a change added counts, not older code. A file that does not parse gives no finding. A finding is a reason to look, not a verdict.
+**Findings.** Items of kind `finding` come from fixed rules in `analysis.py`, without a language model. They have `rule`, `label`, `line` and `about_tests`, and never `needs_you`. Rules read Python structure, dependency manifests of several languages and comments that silence a checker. Only what a change added counts, not older code. `assert True` cannot fail, so it does not count as an assertion. A file that does not parse gives no finding. A finding is a reason to look, not a verdict.
+
+**Project rules.** The user can write `.agentboard.toml` in the repository root. It is optional. Git must be able to see it, tracked or not. It holds two kinds of rule:
+
+```toml
+[[rules]]
+text = "Read the CUDA guide before editing a kernel"
+when = "src/**/*.cu"
+skill = "cuda-review"    # must be loaded before a matching file is edited
+
+[[rules]]
+text = "Change or run the tests with every code change"
+when = "src/**"
+tests = "tests/**"       # a run that changes `when` must change this too, or measure a test
+```
+
+Patterns cover the whole path from the repository root and are case sensitive. `*` and `?` stay inside one name. `**` stands for any number of folders, also none, so `src/**` is everything below `src`. Nothing else is special. At most 50 rules.
+
+`rules.rules[]` holds `text`, `when`, `skill`, `tests` (one of the two is `null`) and `runs`, newest first. A run is listed only if it changed a file matching `when`, or if its changes are unknown. Each entry has `run`, `result`, `detail`, `basis`, `files`, `ref` (an item, a run, or the page `skills` or `tests`) and `sources`. No model is used.
+
+| `result` | Skill rule | Tests rule |
+| --- | --- | --- |
+| `followed` | Loaded before the first edit of every matching file. Seen by the hook, or inferred from a report | A matching file was added or modified, or a test command was measured on the final files of the run |
+| `mismatch` | Loaded only after a matching file was edited | The only matching change deleted a file, or the measured command ran no test |
+| `unknown` | Anything else: no hook data, no report, or no known order | Anything else: nothing measured, only claimed, or measured before the last change |
+
+A missing report is never a mismatch (AB-004). If a hook saw several sessions or agents edit a file, each is judged on its own. Which test files a measured command ran is not recorded, and `detail` says so. Loading a skill does not prove that it was followed.
+
+Each mismatch is also an item of kind `finding` with `rule` `project-rule`, one per rule and run, and never `needs_you`. The rules are read from the worktree serving the page, as they are now, also for older runs. `problem` is one sentence if the file is invalid, and then no rule is used. `changed_by` lists the runs during which the file changed, because an agent could weaken a rule. Who changed it is not known.
 
 **Without a run,** changes are compared with the last commit and `since_commit` is `true`. `code.files` lists every changed file once, against the last run that changed it.
 
-**Proof.** `proof[]` has one entry per run, newest first, or one entry without a run for work since the last commit. Its `steps` are `asked`, `chose`, `changed`, `tested` and `you`. The request is `given`. Each later step has a `state`:
+**Proof.** `proof[]` has one entry per run, newest first, or one entry without a run for work since the last commit. Its `steps` are `asked`, `chose`, `changed`, `tested` and `you`. The request is `given`. Its `detail` holds the cited requirement versions. Each later step has a `state`:
 
 | State | Meaning |
 | --- | --- |
-| `proven` | Measured by AgentBoard, or decided by the user |
+| `proven` | Measured by AgentBoard, or decided by the user. The page says "Measured" or "Decided by you", after `basis` |
 | `weak` | Only an agent's claim, or a measurement that is partial or out of date |
 | `broken` | Contradicted: a conflict with an accepted requirement, a file outside the scope, a failed test or a requested change |
 | `missing` | Nothing is known |
 
-`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test counts as proven only if it was measured, passed, ran on the final files of the run and left nothing worth a look. A test or decision that names no run belongs to the latest run of its thread that had started by then. `acceptance` lets the user accept a task as a whole, or take that back with `pending`. Its `item` is `task/<run>` and its `version` covers the files the run changed, so a later change makes the answer stale. It is `null` while the task has any decision or scope warning, because those are answered one by one. It never changes the other steps: a failed test stays failed. Proven means that this step has evidence, not that the code is correct.
+`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test is `proven` only if it was measured, passed, ran on the final files of the run, left nothing worth a look and is known to reach every changed line that can run. Without coverage, or if a changed code file is not in the coverage report, its reach is unknown and it is `weak`. If no code file changed, coverage is not needed. `detail` says what is known. A test or decision that names no run belongs to the latest run of its thread that had started by then. `acceptance` lets the user accept a task as a whole, or take that back with `pending`. Its `item` is `task/<run>` and its `version` covers the files the run changed, so a later change makes the answer stale. It is `null` while the task has any decision or scope warning, because those are answered one by one. It never changes the other steps: a failed test stays failed. A check means that this step has evidence, not that the code is right.
 
-**Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
+**Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `not_in_coverage` is `null` without coverage and for older results. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
 
-**Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here.
+**Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here. `since_visit` sums the token reports received after the last visit. Without a visit or a new report it is unknown.
 
 **Tests reported by agents.** `coverage` stays unknown without a measurement. A pass without `behaviors` is shown as "not linked to a behavior". The board shows what a test checks and never calls it weak.
 
@@ -304,6 +351,20 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 **Tokens.** Values are deltas. Each grouping sums to the total, with a `null` key for unattributed usage. A thread with no usage event has `null`. A reported `0` stays `0`. Totals are a lower bound, since silent agents cannot be counted.
 
 **Age.** Send times and let the UI show ages. `overdue` is inferred only for a `running` experiment past its `expected_end`. A silent experiment is never assumed to have finished.
+
+### Impact
+
+`GET /impact` follows one task from its workstream to the code. The Code page asks for it only when that page is shown. Every link has a basis.
+
+- `run`, `task`, `thread`, `workstreams`, `worktree`, and `basis` for the thread and workstreams: `reported`, or `unknown` without a thread. `compared` is `false` if the worktree of the run is gone. Then nothing is known about its files.
+- `files[]`: `path`, `status`, `functions`, `kernels`, `basis` (`observed`) and `functions_basis`: `observed` for Python, `inferred` for C, C++ and CUDA, `unknown` if `functions` is `null`.
+- `tests[]`, newest first: `event`, `outcome`, `summary`, `command`, `basis`, `current` (whether the files are still the ones tested), `missed` and `files`. `missed` counts, per changed file, the lines that a coverage report says were not reached. It is `null` without a report. A changed file that is not in `missed` may not have been measured, so this never says that a file was covered.
+- `decisions[]`, newest first: `item`, `kind`, `summary`, `basis` and `files`, the changed files that the report names.
+- `watched[]`: watched code in the changed files, with `target`, `path`, `selector`, `basis` and `changed`, which compares it with the start of the run. `null` means unknown.
+- `affected[]`: other files with `path`, `changed`, `basis` (always `inferred`) and `links[]`. A link has `how`, `of`, `names` and `places`. `how` is `imports` for a Python import, `includes` for an `#include`, and `mentions` for a C, C++ or CUDA file that uses the name of a changed function outside comments and strings. `of` is the changed file and `names` are the changed functions that the file mentions. `places` counts the files in the repository the statement could mean, because import paths and include folders are unknown. Only direct links are listed.
+- `unknown`: `unread` counts files that could not be read or parsed, `shared` lists function names that several files define, so mentions of them are not listed, and `other` counts changed files in other languages or formats. It is `null` if nothing was compared.
+
+A file in `affected` can be unaffected. A file that is missing from it can still be affected, for example through a dynamic import.
 
 ## Example
 
@@ -361,14 +422,16 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"id":"gpu-12h","title":"12-hour training run","state":"succeeded","thread":"stabilize","launched_from":"run:a1b2c3d4e5f6","started_at":"2026-12-30T20:00:00Z","ended_at":"2026-12-31T08:00:00Z","expected_end":"2026-12-31T08:30:00Z","result":"Loss 0.31","code_version":{"value":null,"basis":"unknown","sources":[]},"updated_at":"2026-12-31T08:05:00Z","overdue":false,"out_of_order":false,"basis":"reported","sources":["event:e11","event:e16"]}
  ],
  "runs":[
-  {"id":"0f1e2d3c4b5a","task":"Write the FFT kernel","started":"2026-12-30T21:00:00Z","finished":null,"thread":"cuda-fft","worktree":"fft"},
-  {"id":"a1b2c3d4e5f6","task":"Fix training instability while keeping SGD","started":"2026-12-30T19:30:00Z","finished":"2026-12-30T20:05:00Z","thread":"stabilize","worktree":"main"}
+  {"id":"0f1e2d3c4b5a","task":"Write the FFT kernel","started":"2026-12-30T21:00:00Z","finished":null,"thread":"cuda-fft","worktree":"fft","text_removed":null},
+  {"id":"a1b2c3d4e5f6","task":"Fix training instability while keeping SGD","started":"2026-12-30T19:30:00Z","finished":"2026-12-30T20:05:00Z","thread":"stabilize","worktree":"main","text_removed":null}
  ],
  "requirements":[
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
  ],
+ "next_requirement":"REQ-02",
+ "rules":{"file":".agentboard.toml","worktree":"main","problem":null,"changed_by":[],"rules":[]},
  "proof":[
-  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null}},"steps":[
+  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null},"answers":[]},"steps":[
    {"key":"asked","state":"given","summary":"Write the FFT kernel","detail":null,"basis":"reported","ref":"run:0f1e2d3c4b5a","sources":[]},
    {"key":"chose","state":"missing","summary":"No decision reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
    {"key":"changed","state":"proven","summary":"fft.cu","detail":"+40 −0","basis":"observed","ref":"run:0f1e2d3c4b5a","sources":[]},
@@ -376,7 +439,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
    {"key":"you","state":"missing","summary":"Not reviewed","detail":"No decision to review","basis":"unknown","ref":null,"sources":[]}
   ]},
   {"run":"a1b2c3d4e5f6","thread":"stabilize","worktree":"main","finished":"2026-12-30T20:05:00Z","stops_at":"chose","acceptance":null,"steps":[
-   {"key":"asked","state":"given","summary":"Fix training instability while keeping SGD","detail":"You agreed: Keep SGD","basis":"reported","ref":"run:a1b2c3d4e5f6","sources":[]},
+   {"key":"asked","state":"given","summary":"Fix training instability while keeping SGD","detail":"You agreed: Keep SGD (REQ-01@1)","basis":"reported","ref":"run:a1b2c3d4e5f6","sources":[]},
    {"key":"chose","state":"broken","summary":"Switched to AdamW to stabilize updates","detail":"Conflicts with what you agreed","basis":"reported","ref":"item:e17","sources":["event:e09","event:e17"]},
    {"key":"changed","state":"proven","summary":"train.py","detail":"+1 −1","basis":"observed","ref":"run:a1b2c3d4e5f6","sources":[]},
    {"key":"tested","state":"missing","summary":"No test reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
@@ -384,9 +447,9 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   ]}
  ],
  "items":[
-  {"id":"e19","kind":"question","summary":"Fix odd sizes first, or benchmark even sizes only?","thread":"cuda-fft","run":{"value":null,"basis":"unknown","sources":[]},"about":[],"needs_you":true,"verdict":null,"requirements":[],"requirement_current":null,"files":[],"version":"item-e19","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e19"]},
-  {"id":"e17","kind":"assessment","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"inferred","sources":["event:e09"]},"about":["event:e09"],"needs_you":true,"summary":"AdamW conflicts with keeping SGD","verdict":"conflict","requirements":["requirement:REQ-01@1"],"requirement_current":true,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e17-t1-r1","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e17"]},
-  {"id":"e09","kind":"decision","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"reported","sources":["event:e09"]},"about":[],"needs_you":false,"summary":"Switched to AdamW to stabilize updates","verdict":null,"requirements":[],"requirement_current":null,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e09-t1","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e09"]}
+  {"id":"e19","kind":"question","summary":"Fix odd sizes first, or benchmark even sizes only?","thread":"cuda-fft","run":{"value":null,"basis":"unknown","sources":[]},"about":[],"needs_you":true,"verdict":null,"requirements":[],"requirement_current":null,"files":[],"version":"item-e19","review":{"state":"pending","freshness":"none","note":null},"answers":[],"basis":"reported","sources":["event:e19"]},
+  {"id":"e17","kind":"assessment","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"inferred","sources":["event:e09"]},"about":["event:e09"],"needs_you":true,"summary":"AdamW conflicts with keeping SGD","verdict":"conflict","requirements":["requirement:REQ-01@1"],"requirement_current":true,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e17-t1-r1","review":{"state":"pending","freshness":"none","note":null},"answers":[],"basis":"reported","sources":["event:e17"]},
+  {"id":"e09","kind":"decision","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"reported","sources":["event:e09"]},"about":[],"needs_you":false,"summary":"Switched to AdamW to stabilize updates","verdict":null,"requirements":[],"requirement_current":null,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e09-t1","review":{"state":"pending","freshness":"none","note":null},"answers":[],"basis":"reported","sources":["event:e09"]}
  ],
  "changes":{
   "since":"2026-12-30T18:00:00Z",
@@ -398,14 +461,14 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"skill":"cuda-review","reports":1,"loads":{"value":null,"basis":"unknown","sources":[]},"uses":[{"thread":"cuda-fft","path":"kernels/fft.cu","timing":{"value":"after","basis":"inferred","sources":["event:e13","event:e14"]}}],"basis":"reported","sources":["event:e14"]}
  ],
  "skill_log":[
-  {"event":"event:e14","skill":"cuda-review","agent":"worker-a","at":"2026-12-30T22:10:00Z","basis":"reported","run":"0f1e2d3c4b5a","thread":"cuda-fft","ready":[],"late":["kernels/fft.cu"],"unknown":[],"edits":[]}
+  {"event":"event:e14","skill":"cuda-review","agent":"worker-a","at":"2026-12-30T22:10:00Z","basis":"reported","run":"0f1e2d3c4b5a","thread":"cuda-fft","ready":[],"late":["kernels/fft.cu"],"unknown":[],"edits":[],"unseen":null}
  ],
  "available_skills":[],
  "tests":{"reports":[],"changed_files":[],"coverage":{"value":null,"basis":"unknown","sources":[]},"measured":[],"suite":{"worktree":"main","files":[]},"changes":[]},
  "code":{"files":[
-  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":null,"tags":[],"worktree":"fft","run":"0f1e2d3c4b5a"},
-  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"tags":[],"worktree":"main","run":"a1b2c3d4e5f6"}
- ],"since_commit":false},
+  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":["fft"],"kernels":["fft"],"tags":[],"note":null,"worktree":"fft","run":"0f1e2d3c4b5a"},
+  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"kernels":[],"tags":[],"note":null,"worktree":"main","run":"a1b2c3d4e5f6"}
+ ],"since_commit":false,"left_out":[]},
  "tokens":{
   "total":{"value":8160,"basis":"reported","sources":["event:e10"]},
   "by_agent":[{"key":"worker-b","value":8160}],
@@ -415,7 +478,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  "usage":{
   "cost_usd":{"value":null,"basis":"unknown","sources":[]},"kinds":[],"by_model":[{"key":null,"value":8160}],
   "reports":[{"at":"2026-12-30T19:45:00Z","agent":"worker-b","model":null,"thread":"stabilize","phase":"implementation","tokens":8160}],
-  "sessions":[],"limits":[]
+  "sessions":[],"limits":[],"since_visit":{"value":8160,"basis":"reported","sources":["event:e10"]}
  },
  "events":{
   "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
@@ -504,15 +567,18 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | Route | Body or query | Notes |
 | --- | --- | --- |
 | `GET /project` | none | Never changes stored state |
-| `GET /data?<run>` | existing | Unchanged |
+| `GET /data?<run>` | existing | Items also have `version`, `review` as in `/project` and `answers` |
 | `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
-| `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `run` for old callers | 409 if outdated |
+| `GET /impact?run=<id>` | a run, or nothing for the work since the last commit | What one task touched and what may be affected, see [Impact](#impact). Separate because it reads the import and include statements of the repository. Never changes stored state |
+| `GET /files` | none | Paths of the text files Git can see in the served worktree |
+| `GET /file?path=<path>` | one of those paths | `worktree`, `path`, `lines`, `functions` (`name`, `start`, `end`, `kind`, `hash`) and `repeated`. `functions` is `null` unless the file is Python that parses, or C, C++ or CUDA whose structure is clear. `kind` is `function`, `kernel`, or `block` for a macro with a body, such as `TEST(Suite, Name)`. `repeated` names definitions that occur twice with the same parameters, for example in two branches of a condition. Refuses ignored files, links, binaries, files over the snapshot limit and paths outside the worktree |
+| `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `seen`. `run` with an `item` compares with that run, as the Runs page does | 409 if the evidence changed or another answer was saved |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |
-| `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose. Proposing never accepts | 409 if `base_version` is outdated |
-| `POST /watch` | `target`, `path`, `selector`, `active` | Path must be inside the worktree |
+| `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose, with `new: true` for a new ID. Proposing never accepts | 409 if `base_version` is outdated, or if a `new` ID was ever proposed. 400 if the text is blank or longer than 1,600 characters |
+| `POST /watch` | `target`, `path`, `selector`, and optionally `replaces`, a watched target this one takes the place of. `target` and `active: false` stop watching. `target` alone undoes that | Path must be inside the worktree. 409 if the code no longer matches the `hash` in the selector |
 
-A `selector` is `{"kind":"file"}`, `{"kind":"function","name":"Trainer.step"}` or `{"kind":"lines","start":10,"end":42,"hash":"…"}`. The line hash lets B4 find moved text or report it missing.
+A `selector` is `{"kind":"file"}`, `{"kind":"function","name":"Trainer.step"}` or `{"kind":"lines","start":10,"end":42,"hash":"…"}`. A function or file selector may carry a `hash` too when it is posted, naming the code the user saw. It is not stored. The line hash lets B4 find moved text or report it missing.
 
 All POST routes keep the loopback, Host, Origin and token checks. All strings from reports and repositories are untrusted text for the UI to escape.
 

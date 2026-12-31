@@ -32,7 +32,7 @@ export function render(root, project) {
   const group = (name, rows) => rows.length ? `<section><h3>${name}</h3>${bars(rows)}</section>` : '';
   const thread = key => project.threads.find(entry => entry.id === key)?.title || key || 'No thread given';
   const models = usage.by_model.some(entry => entry.key) ? usage.by_model : [];
-  root.innerHTML = `<div class="wide"><div class="title"><h2>Usage</h2><p>${all == null ? 'No agent has reported tokens.' : `${number(all)} tokens reported.`} ${
+  root.innerHTML = `<div class="wide"><div class="title"><h2>Usage</h2><p>${all == null ? 'No agent has reported tokens.' : `${number(all)} tokens reported${usage.since_visit.value == null ? '' : `, ${number(usage.since_visit.value)} since your last visit`}.`} ${
       cost == null ? 'The cost is unknown.' : `About $${cost.toFixed(2)}, estimated by the agents’ own tools.`} Agents that report nothing are missing here.</p></div>
     ${allowance(usage.limits)}
     <div class="pair">${growth(usage.reports, colors)}

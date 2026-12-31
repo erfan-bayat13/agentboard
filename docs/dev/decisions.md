@@ -30,3 +30,16 @@ AB-008 builds on AB-001. None of AB-008 to AB-010 supersedes an earlier decision
 ## Still open
 
 The requirements representation, provider adapters and delivery of remote access remain undecided. The current Python, SQLite and browser prototype is implementation evidence, not a commitment to a final stack.
+
+## Defaults waiting for the user's agreement
+
+The user asked on 2026-12-31 for the issues in [TODO.md](../../TODO.md) to be fixed. Where a task said to agree on a design first, the coordinator chose a careful default. These work today but are not accepted decisions. Change or accept them.
+
+| Topic | Default |
+| --- | --- |
+| Shared scope warnings (T03) | One answer covers the same change in every run that lists it |
+| Secrets (T09) | Decided by file name. Path, mode and a keyed hash are kept, never the text |
+| Cleanup (T09) | Only on command, with a preview. It removes source text and keeps hashes, decisions, tests and reviews |
+| Project rules (T16) | Two kinds of rule in `.agentboard.toml`. A mismatch is a finding and not under “Needs you” |
+| Wording (T17) | “Checked” replaces “proven”. A passing test gets the green check only if coverage shows it reached every changed line |
+| New look and pages | Replace the look in AB-008, once the user has said what they think |

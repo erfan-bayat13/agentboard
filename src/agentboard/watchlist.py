@@ -8,8 +8,9 @@ import hashlib
 import json
 import re
 
-from . import analysis
-from .history import claim, review_status
+from . import analysis, cfamily
+from .history import answers, claim, review_status
+from .privacy import NOT_STORED, left_out, secret
 
 
 def digest(text):
@@ -23,16 +24,17 @@ def split_lines(text):
     return lines if lines[-1] else lines[:-1]
 
 
-def result(status, text=None, start=None, end=None, version=None):
-    return dict(status=status, text=text, start=start, end=end, version=version)
+def result(status, text=None, start=None, end=None, version=None, places=None):
+    """`places` counts the matches of a line block that could not be followed."""
+    return dict(status=status, text=text, start=start, end=end, version=version, places=places)
 
 
 def select(entry, selector, path=None):
     """Find the selected text in one tree entry.
 
     `unavailable` means the selection cannot be judged: no readable text, Python
-    that does not parse, a function in another language, an ambiguous line block or
-    a malformed selector. `missing` means it is known to be gone. Pass `path` so
+    that does not parse, C, C++ or CUDA whose structure is not clear, a function in
+    another language, an ambiguous selection or a malformed selector. `missing` means it is known to be gone. Pass `path` so
     another language is recognised even if its text happens to parse as Python.
     """
     if entry is None:
@@ -45,6 +47,8 @@ def select(entry, selector, path=None):
     if text is None:
         return result("unavailable")
     if kind == "function":
+        if path and cfamily.handles(path):
+            return select_definition(text, selector.get("name"))
         if path and not path.endswith((".py", ".pyi")):
             return result("unavailable")
         return select_function(text, selector.get("name"))
@@ -53,33 +57,83 @@ def select(entry, selector, path=None):
     return result("unavailable")
 
 
-def select_function(text, wanted):
-    """Of several definitions with one name, take the last. Python does the same."""
-    found = None
+def definitions(text):
+    """Every function by its qualified name, or None if the text does not parse.
+    Of several definitions with one name, take the last. Python does the same."""
+    found = {}
 
     def visit(node, prefix):
-        nonlocal found
         for child in ast.iter_child_nodes(node):
             name = prefix
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 name = prefix + child.name
-                if name == wanted and not isinstance(child, ast.ClassDef):
-                    found = child
+                if not isinstance(child, ast.ClassDef):
+                    found[name] = child
                 name += "."
             visit(child, name)
 
     try:
         visit(ast.parse(text.removeprefix("\ufeff")), "")
     except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    return found
+
+
+def select_function(text, wanted):
+    known = definitions(text)
+    if known is None:
         return result("unavailable")
-    if not found:
+    if wanted not in known:
         return result("missing")
-    lines, start = split_lines(text), found.lineno
+    return cut(split_lines(text), known[wanted])
+
+
+def select_definition(text, wanted):
+    """A function or kernel in C, C++ or CUDA. Overloads are never mixed up."""
+    known = cfamily.find(text, wanted)
+    if known is None or len(known) > 1:
+        return result("unavailable", places=len(known) if known else None)
+    if not known:
+        return result("missing")
+    return excerpt("ok", split_lines(text), known[0].start, known[0].end)
+
+
+def cut(lines, found):
+    """The lines of a function, with its decorators."""
+    start = found.lineno
     if found.decorator_list:
         start = found.decorator_list[0].lineno
         while not lines[start - 1].lstrip().startswith("@"):  # "@(" on its own line
             start -= 1
     return excerpt("ok", lines, start, found.end_lineno)
+
+
+def functions(text, path):
+    """The functions a user can choose from, in file order. None if the structure of the
+    file cannot be read."""
+    if cfamily.handles(path):
+        found = cfamily.choices(text)
+        lines = split_lines(text)
+        return found and [
+            dict(name=name, start=d.start, end=d.end, kind=d.kind,
+                 hash=excerpt("ok", lines, d.start, d.end)["version"])
+            for name, d in found[0]
+        ]  # fmt: skip
+    known = definitions(text) if path.endswith((".py", ".pyi")) else None
+    if known is None:
+        return None
+    lines = split_lines(text)
+    found = [(name, cut(lines, node)) for name, node in known.items()]
+    return [
+        dict(name=name, start=part["start"], end=part["end"], kind="function", hash=part["version"])
+        for name, part in sorted(found, key=lambda pair: pair[1]["start"])
+    ]
+
+
+def repeated(text, path):
+    """Definitions nobody can choose, because their name and parameters occur twice."""
+    found = cfamily.choices(text) if cfamily.handles(path) else None
+    return found[1] if found else []
 
 
 def excerpt(status, lines, start, end):
@@ -96,25 +150,47 @@ def select_lines(text, start, end, wanted):
     if not wanted or here["version"] == wanted:
         return here
     size = end - start + 1
-    matches = [
-        first
-        for first in range(1, len(lines) - size + 2)
-        if digest("\n".join(lines[first - 1 : first - 1 + size])) == wanted
-    ]
+    matches = find_block(lines, size, wanted)
     if len(matches) > 1:
-        return result("unavailable")
+        return result("unavailable", places=len(matches))
     if matches:
         return excerpt("moved", lines, matches[0], matches[0] + size - 1)
     return here
 
 
-def watched(records):
-    """The latest selection of each target, without the ones switched off."""
-    latest = {}
+def find_block(lines, size, wanted):
+    """The first line of every block of this size with this hash."""
+    return [
+        first
+        for first in range(1, len(lines) - size + 2)
+        if digest("\n".join(lines[first - 1 : first - 1 + size])) == wanted
+    ]
+
+
+def selections(records):
+    """The latest selection of each target, whether or not it is still watched.
+
+    Watching the same selection again after stopping is an undo, so the original
+    record stands, with its worktree.
+    """
+    found = {}
     for record in records:
         body = record["body"]
         if body["type"] == "watch" and body.get("source") == "human":
-            latest[body["target"]] = record
+            before = found.get(body["target"])
+            if body.get("active") is not False and not (before and before["body"] == body):
+                found[body["target"]] = record
+    return found
+
+
+def watched(records):
+    """The latest selection of each target, without the ones switched off."""
+    latest, chosen = {}, selections(records)
+    for record in records:
+        body = record["body"]
+        if body["type"] == "watch" and body.get("source") == "human":
+            on = body.get("active") is not False
+            latest[body["target"]] = chosen[body["target"]] if on else record
     return {k: r for k, r in latest.items() if r["body"].get("active") is not False}
 
 
@@ -133,8 +209,10 @@ def locate(records, trees, worktree, target, body):
     if selector.get("kind") == "lines" and approved.get("state") == "accepted":
         anchor = dict(selector, hash=approved.get("version"))
         found = select(entry, anchor, path)
-        if found["version"] != approved.get("version"):
+        if found["version"] != approved.get("version") and not found["places"]:
             found = None
+    if left_out(trees[worktree], path):
+        found = result("unavailable")
     found = found or select(entry, selector, path)
     if not found["version"]:
         reason = found["status"]
@@ -209,11 +287,18 @@ def targets(records, trees, evidence):
                     id=target, worktree=worktree, path=body["path"],
                     selector=body["selector"], status=found["status"],
                     version=version, selected_version=selected, review=review,
+                    answers=answers(version, records, target=target, worktree=worktree),
                     needs_you=needs_you, basis="observed",
                     sources=["event:" + record["id"]],
+                    start=found["start"], end=found["end"], places=found["places"],
                 )
             )  # fmt: skip
     return entries
+
+
+def shared_version(key):
+    """The version of an item that several runs can share. Its ID fixes the content."""
+    return digest(json.dumps([key, [], []]))
 
 
 def merged_item(records, key, kind, summary, basis, hits, content=None):
@@ -226,8 +311,7 @@ def merged_item(records, key, kind, summary, basis, hits, content=None):
         if file:
             files.setdefault(run["worktree"], file)
     files = [files[name] for name in sorted(files)]
-    content = content or [key, [[f["worktree"], f["path"], f["hash"]] for f in files], []]
-    version = digest(json.dumps(content))
+    version = digest(json.dumps(content)) if content else shared_version(key)
     review = review_status(version, records, item=key)
     unsettled = review["state"] == "pending" or review["freshness"] in ("stale", "unknown")
     newest = hits[0][0]
@@ -236,7 +320,8 @@ def merged_item(records, key, kind, summary, basis, hits, content=None):
         run=claim(newest["id"], "observed"), about=[],
         needs_you=kind == "scope" and unsettled,
         summary=summary, verdict=None, requirements=[], requirement_current=None,
-        files=files, version=version, review=review, basis=basis, sources=[],
+        files=files, version=version, review=review,
+        answers=answers(version, records, item=key), basis=basis, sources=[],
     )  # fmt: skip
 
 
@@ -272,7 +357,11 @@ def comparisons(runs, evidence, trees, commit=None):
     if commit:
         found.append(dict(commit, id=None, thread=None))
     pairs = [(proof, trees.get(proof["worktree"], proof["current"])) for proof in found]
-    return [(proof, after) for proof, after in pairs if after is not None]
+    # Files left out by now cannot be compared with the live ones.
+    return [
+        (dict(proof, files=[f for f in proof["files"] if not left_out(after, f["path"])]), after)
+        for proof, after in pairs if after is not None
+    ]  # fmt: skip
 
 
 def finding_items(records, compared):
@@ -326,7 +415,7 @@ def changed_files(compared):
     for proof, _ in compared:
         for file in proof["files"]:
             key = proof["worktree"], file["path"]
-            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "tags")}
+            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "kernels", "tags", "note")}
             result.setdefault(key, dict(kept, worktree=proof["worktree"], run=proof["id"]))
     return list(result.values())
 
@@ -374,5 +463,7 @@ def code(records, trees, evidence, target, worktree):
         target=target, worktree=worktree, path=body["path"], selector=body["selector"],
         **locate(records, trees, worktree, target, body),
         run=run, run_finished=run and evidence[run]["finished"],
-        diff=change and change["diff"],
+        diff=change and change["diff"], note=change and change["note"],
+        hidden=NOT_STORED if secret(body["path"])
+        else "Left out by .agentboardignore." if left_out(trees.get(worktree), body["path"]) else None,
     )  # fmt: skip

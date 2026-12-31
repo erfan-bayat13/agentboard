@@ -1,5 +1,5 @@
 // Findings: what the fixed rules noticed. Shown on the Code and the Tests page.
-import {escape} from '/shared.js';
+import {escape, seen} from '/shared.js';
 
 const answers = {accepted: 'You accepted this', dismissed: 'You dismissed this', 'revision requested': 'You asked for a fix'};
 export const settled = item => item.review.freshness === 'current' && ['accepted', 'dismissed'].includes(item.review.state);
@@ -23,5 +23,5 @@ export function click(event, project, actions) {
   const control = event.target.closest('[data-open], [data-dismiss]');
   if (control?.dataset.open) return actions.open(control.dataset.open);
   const item = control && project.items.find(entry => entry.id === control.dataset.dismiss);
-  if (item) actions.review({item: item.id, version: item.version, state: 'dismissed', note: ''}).catch(() => {});
+  if (item) actions.review({item: item.id, version: item.version, seen: seen(item), state: 'dismissed', note: ''}).catch(() => {});
 }

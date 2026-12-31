@@ -17,6 +17,11 @@ export function when(value, plain = false) {
   return `<time datetime="${at.toISOString()}" data-full="${escape(full)}" tabindex="0">${escape(short)}</time>`;
 }
 
+// A function as it is written in the interface. A label with its parameters stays as it is.
+export const named = (name, kernels = []) => (kernels.includes(name) ? 'kernel ' : '') + name + (name.includes('(') ? '' : '()');
+// Files whose functions are found without a compiler. Keep in step with cfamily.py.
+export const compiled = path => /\.(c|cc|cpp|cxx|h|hpp|cu|cuh)$/i.test(path);
+
 const words = {observed: 'observed', reported: 'reported', inferred: 'inferred', human: 'your decision'};
 export const basis = value => Object.hasOwn(words, value ?? '') ? words[value] : 'unknown';
 
@@ -30,6 +35,22 @@ function title(ref, project) {
   const found = project[lists[kind]]?.find(entry => entry.id === plain);
   return found?.title || found?.task || found?.summary || found?.accepted?.text || plain;
 }
+
+// The accepted version a report names, or why there is none. The current text never stands in for it.
+// Keep the words in step with `cite` in intent.py.
+export function citation(ref, project) {
+  const label = ref.replace(/^requirement:/, ''), cut = label.indexOf('@'), id = cut < 0 ? label : label.slice(0, cut);
+  const version = cut < 0 ? '' : label.slice(cut + 1), entry = project.requirements.find(other => other.id === id), now = entry?.accepted;
+  const said = /^\d{1,9}$/.test(version) ? entry?.history.find(other => other.version === Number(version)) : undefined;
+  const problem = !entry ? `Cited ${label}, which is not an open or accepted requirement` : !version ? `Cited ${id} without a version`
+    : !now ? `Cited ${label}, but ${id} was never accepted` : !said ? `Cited ${label}, a version that was never accepted` : null;
+  return {id, label, known: !!entry, said, now, problem, changed: !!said && now.version !== said.version};
+}
+export const against = (item, project) => !item.requirements.length ? 'the request'
+  : item.requirements.some(ref => citation(ref, project).problem) ? 'an unclear requirement' : 'what you agreed';
+
+// The latest answer this page shows. Sent along, so a save cannot overwrite one it never showed.
+export const seen = entry => entry.answers?.[0]?.id ?? null;
 
 // One line about an event. The result is untrusted, so escape it before use as HTML.
 export function text(event, project) {

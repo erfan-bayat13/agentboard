@@ -1,5 +1,5 @@
 // Decision, code, thread and requirement pages.
-import {basis, escape, text, when} from '/shared.js';
+import {basis, citation, escape, seen, text, when} from '/shared.js';
 
 const oneWorktree = project => new Set([...project.runs, ...project.targets].map(entry => entry.worktree)).size < 2;
 const split = ref => { const cut = ref.indexOf(':'); return [ref.slice(0, cut), ref.slice(cut + 1)]; };
@@ -60,7 +60,7 @@ export function send(form, button, project, actions) {
   const entry = target ? project.targets.find(entry => entry.id === id && entry.worktree === worktree)
     : project.items.find(entry => entry.id === id);
   return actions.review({...target ? {target: id, worktree} : {item: id},
-    version: entry.version, state: button?.value || data.state, note: data.note});
+    version: entry.version, seen: seen(entry), state: button?.value || data.state, note: data.note});
 }
 
 // Reviews
@@ -75,16 +75,29 @@ export function standing({state, freshness}) {
   return mark('Unknown', 'amber') + ` Your earlier answer was “${escape(state)}”. It is unknown whether it still applies.`;
 }
 
+// What the user answered before, newest first. `run` is the run the page shows this for.
+export function past({id, answers = [], worktree}, run) {
+  const line = answer => `“${escape(answer.state)}”, ${when(answer.at)}${
+    answer.run && run && answer.run !== run ? `, for the same ${id.startsWith('skill/') ? 'skill' : 'change'} in ${link('run:' + answer.run, 'another run')}` : ''}${
+    answer.worktree && answer.worktree !== worktree ? `, for the same code in worktree ${escape(answer.worktree)}` : ''}${
+    {stale: ', about a different version', unknown: ', version unknown'}[answer.freshness] ?? ''}`;
+  const [latest, ...earlier] = answers;
+  if (!latest) return '';
+  return `${note(`Latest answer: ${line(latest)}`)}${earlier.length ? `<details data-more="answers"><summary>${earlier.length} earlier ${earlier.length === 1 ? 'answer' : 'answers'}</summary>
+    <ul class="list">${earlier.map(answer => `<li>${line(answer)}${answer.note ? `<div>${escape(answer.note)}</div>` : ''}</li>`).join('')}</ul></details>` : ''}`;
+}
+
 // The choice belongs to one version, so it is dropped when the version changes. The note is kept.
 function review(ref, entry, title, hint = '') {
   const {state, freshness, note: saved} = entry.review, [kind, id] = split(ref);
   if (entry.kind === 'question') return `<form class="review" data-review="${escape(ref)}"><h3>${title}</h3>
     ${freshness === 'none' || state === 'pending' ? '' : `<p>${freshness === 'current' ? mark(state === 'dismissed' ? 'Dismissed' : 'Answered') : mark('The question changed since your answer', 'amber')}</p>`}
+    ${past(entry)}
     <label class="note">Answer <textarea name="note" maxlength="1600">\n${escape(saved)}</textarea></label>
     <button value="accepted">Save answer</button><button class="plain" value="dismissed">Dismiss question</button>
     <p class="quiet">Saved on this board only. The agent does not receive it, so pass it on yourself.</p></form>`;
   return `<form class="review" data-review="${escape(ref)}" ${kind === 'target' ? `data-worktree="${escape(entry.worktree)}"` : ''}>
-    <h3>${title}</h3><p>${standing(entry.review)}</p>
+    <h3>${title}</h3><p>${standing(entry.review)}</p>${past(entry, entry.run?.value)}
     <fieldset><legend>Decision</legend>${Object.entries(choices).map(([value, label]) =>
       `<label><input type="radio" name="state" value="${value}" data-version="${escape(entry.version)}" required ${
         freshness === 'current' && state === value ? 'checked' : ''}> ${label}</label>`).join('')}</fieldset>
@@ -98,7 +111,7 @@ function review(ref, entry, title, hint = '') {
 const block = (label, lines) => `<pre tabindex="0" role="region" aria-label="${escape(label)}">${lines}</pre>`;
 
 function diff(file) {
-  if (file.diff == null) return note('No preview of this change. The file is binary, a link or too large.');
+  if (file.diff == null) return note(file.note ? escape(file.note) : 'No preview of this change. The file is binary, a link or too large.');
   if (!file.diff) return note('No text difference. The file mode or line endings may have changed.');
   return block('Diff of ' + file.path, file.diff.split('\n').map((line, index) =>
     `<span class="${index < 2 ? '' : {'+': 'plus', '-': 'minus', '@': 'hunk'}[line[0]] || ''}">${escape(line)}</span>`).join(''));
@@ -119,9 +132,12 @@ async function runDiff(run, file, {project, run: load}) {
     + (found ? diff(found) : note('This run shows no change to the file.'));
 }
 
-async function codeDiff(entry, {code}) {
+async function codeDiff(entry, {code, diff: load}) {
   const data = await code(entry);
-  if (!data.run) return note('No run recorded a change to this file, so no diff is shown.');
+  if (!data.run) {
+    const file = await load(entry).catch(() => null);
+    return file ? note('Compared with your last commit.') + diff(file) : note('No run recorded a change to this file, so no diff is shown.');
+  }
   return note(since(data.run, data.run_finished)) + diff(data);
 }
 
@@ -130,8 +146,8 @@ const place = entry => `${entry.path} · ${what(entry)}`;
 
 const lost = {
   missing: data => data.version === 'missing' ? 'The file no longer exists here.' : 'The selected code is no longer in this file.',
-  unavailable: data => data.version == null ? 'This worktree can no longer be read.'
-    : 'The selected code cannot be shown. The file is unreadable or does not parse, or the text matches several places.'
+  unavailable: data => data.places ? `The selected text is now in ${data.places} places, so none of them is followed.` : data.version == null ? 'This worktree can no longer be read.'
+    : 'The selected code cannot be shown. The file is unreadable or does not parse.'
 };
 
 async function source(entry, {code}) {
@@ -139,7 +155,7 @@ async function source(entry, {code}) {
   const changed = data.version === entry.version ? ''
     : '<p class="notice">This code changed while the page was loading. Use Refresh before you review it.</p>';
   if (lost[data.status] || data.text == null)
-    return changed + `<p class="empty">${(lost[data.status] ?? lost.unavailable)(data)} It was selected as ${escape(place(entry))}.</p>`;
+    return changed + (data.hidden ? note(escape(data.hidden)) : '') + `<p class="empty">${(lost[data.status] ?? lost.unavailable)(data)} It was selected as ${escape(place(entry))}.</p>`;
   const lines = data.text.split(/\r\n|\r|\n/);
   if (!lines.at(-1)) lines.pop();
   const {start, end} = entry.selector;
@@ -159,7 +175,7 @@ function reason({review: {freshness}, selected_version: selected, version}) {
 function selected(entry, context, title, run) {
   const ref = 'target:' + entry.id;
   return `<section class="part"><h3>${title}</h3>
-    <p>${entry.status === 'ok' ? '' : mark(words(entry.status), 'amber')} ${reason(entry)} You selected this code as critical.</p>
+    <p>${entry.status === 'ok' ? '' : mark(entry.places ? 'ambiguous' : words(entry.status), 'amber')} ${reason(entry)} You selected this code as critical.${entry.places || ['moved', 'missing'].includes(entry.status) ? ' You can <a href="#code">select it again</a> on the Code page.' : ''}</p>
     <div class="sides"><div><h4>Current code</h4>${context.slot(() => source(entry, context))}</div>
     <div><h4>Changes to the file</h4>${context.slot(() => run?.value ? runDiff(run, entry, context) : codeDiff(entry, context))}</div></div>
     ${review(ref, entry, 'Review of the selected code', 'This covers the selected code only.')}</section>`;
@@ -181,12 +197,10 @@ const itemRow = (item, project) => `${link('item:' + item.id, item.summary)}
   <small>${[kinds[item.kind] ?? words(item.kind), basis(item.basis)].join(' · ')}</small> ${standing(item.review)}`;
 
 function cited(ref, project) {
-  const [id, version] = split(ref)[1].split('@'), entry = project.requirements.find(entry => entry.id === id);
-  const was = entry?.history.find(entry => entry.version === Number(version)), now = entry?.accepted;
-  if (!was) return `<p>${entry ? link('requirement:' + id, id) : escape(id)}${version ? ' version ' + escape(version) : ''}</p>
-    ${note('This accepted version is unknown on this board.')}`;
+  const {id, known, said: was, now, problem} = citation(ref, project);
+  if (problem) return `<p>${known ? link('requirement:' + id, id) : escape(id)}</p>${note(escape(problem) + '.')}`;
   const accepted = project.events[origin(was.sources.at(-1))];
-  return `<blockquote>${escape(was.text)}</blockquote><p>${link('requirement:' + id, `${id} version ${version}`)},
+  return `<blockquote>${escape(was.text)}</blockquote><p>${link('requirement:' + id, `${id} version ${was.version}`)},
     accepted ${when(accepted?.at)} ${how('human')}</p>${now.version === was.version ? note('Still the accepted version.')
       : `<p>${mark('Superseded', 'amber')} Version ${now.version} is now accepted:</p><blockquote>${escape(now.text)}</blockquote>`}`;
 }
@@ -206,7 +220,7 @@ function itemPage(id, context) {
     <div class="columns">${['assessment', 'decision'].includes(item.kind) ? `<section><h3>Accepted requirement</h3>${
       item.requirements.map(ref => cited(ref, project)).join('') || note('This report names no requirement.')}</section>` : ''}
     <section><h3>Source</h3>${facts([
-      ['From', by(event) || (item.kind === 'scope' ? 'Git, compared with the declared scope of the run' : item.kind === 'gap' ? 'No report mentions this skill' : item.kind === 'finding' ? 'AgentBoard compared the files. No language model was used' : 'Unknown')],
+      ['From', by(event) || (item.kind === 'scope' ? 'Git, compared with the declared scope of the run' : item.kind === 'gap' ? 'No report mentions this skill' : item.rule === 'project-rule' ? 'Your rule in .agentboard.toml, compared with what is known about this run. No language model was used' : item.kind === 'finding' ? 'AgentBoard compared the files. No language model was used' : 'Unknown')],
       ['Thread', thread ? link('thread:' + thread.id, thread.title || thread.id) : item.thread ? escape(item.thread) : 'Unknown'],
       ['Run', item.run?.value ? `${link('run:' + item.run.value, item.run.value)} ${how(item.run.basis)}` : 'Unknown'],
       ['Judges', item.about.map(ref => link(ref, text(project.events[origin(ref)], project))).join('<br>')]])}</section></div>
@@ -218,6 +232,7 @@ function itemPage(id, context) {
           : context.slot(async () => item.kind === 'finding' && !item.run?.value ? note('Compared with your last commit.') + diff(await context.diff(file)) : runDiff(item.run, file, context))}`;
     }).join('') || (['question', 'gap'].includes(item.kind) ? '' : note('No files were named, so there is no diff to show.'))}
     ${review('item:' + item.id, item, item.kind === 'question' ? 'Your answer to the question' : ['scope', 'finding'].includes(item.kind) ? 'Your view of this' : 'Review of this report', {
+      scope: 'One answer covers the same change in every run that lists it.',
       assessment: item.requirements.length ? 'Accepting leaves the requirement as it is. To change it, open the requirement and propose new wording.' : ''}[item.kind])}
     ${others.length ? `<h2>Other reports on these files</h2>${note('From the same thread. The reports do not say that they are linked.')}
       ${list(others.map(entry => itemRow(entry, project)))}` : ''}`;
@@ -294,7 +309,9 @@ function requirementPage(name, {project}) {
   const id = name.split('@')[0], entry = project.requirements.find(entry => entry.id === id);
   if (!entry) return;
   const {accepted, history, proposals} = entry;
-  const citing = project.items.filter(item => item.requirements.some(ref => split(ref)[1].split('@')[0] === id));
+  const citing = project.items.filter(item => item.requirements.some(ref => citation(ref, project).id === id));
+  const cites = item => item.requirements.map(ref => citation(ref, project)).filter(found => found.id === id)
+    .map(({problem, changed, said}) => problem ? ` ${escape(problem)}.` : changed ? ` Cites version ${said.version}, superseded.` : '').join('');
   const before = version => version == null ? 'before any version was accepted' : `for version ${version}`;
   return `<h2>${escape(id)}</h2>
     ${accepted ? `<blockquote>${escape(accepted.text)}</blockquote>
@@ -311,11 +328,10 @@ function requirementPage(name, {project}) {
     <form class="review" data-propose="${escape(id)}"><h3>Propose a change</h3>
       <label>Kind <select name="kind">${['constraint', 'preference', 'acceptance'].map(kind =>
         `<option ${kind === entry.kind ? 'selected' : ''}>${kind}</option>`).join('')}</select></label>
-      <label class="note">New wording <textarea name="text" maxlength="1600" required></textarea></label>
+      <label class="note">New wording <textarea name="text" required></textarea></label>
       <button>Save proposal</button>
       <p class="quiet">The accepted text stays until you accept the proposal. Nothing is sent to an agent.</p></form>
-    ${citing.length ? `<h2>Reports that cite this requirement</h2>${list(citing.map(item => itemRow(item, project)
-      + (item.requirement_current === false ? ' Cites a superseded version.' : '')))}` : ''}`;
+    ${citing.length ? `<h2>Reports that cite this requirement</h2>${list(citing.map(item => itemRow(item, project) + cites(item)))}` : ''}`;
 }
 
 const pages = {

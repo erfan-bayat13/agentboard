@@ -5,9 +5,10 @@ Everything here is pure. The rules are in docs/dev/contract.md.
 
 import hashlib
 import json
+from itertools import count
 
-from .history import Conflict, claim, moment, review_status, shown_at, thread_of
-from .repository import UNREADABLE
+from .history import Conflict, answers, claim, moment, review_status, shown_at, thread_of
+from .privacy import UNREADABLE, left_out
 
 
 def requirements(records):
@@ -77,9 +78,26 @@ def check_decision(records, proposal, state):
     raise ValueError("Unknown or already decided proposal")
 
 
+def accepted_versions(records):
+    return {r["id"]: r["accepted"]["version"] for r in requirements(records) if r["accepted"]}
+
+
+def standing(record, trees, accepted, reviews):
+    """The evidence of one report in these files and what the user said about it, and
+    whether all of its files can be compared."""
+    files = cited_files(record, trees)
+    version = item_version(record["id"], files, record["body"].get("requirements") or [], accepted)
+    review = review_status(version, reviews, item=record["id"])
+    measured = all(measurable(record, path, trees) for path in record["body"].get("files") or [])
+    if not measured and review["freshness"] != "none":
+        review["freshness"] = "unknown"
+    given = answers(version, reviews, item=record["id"])
+    return dict(files=files, version=version, review=review, answers=given), measured
+
+
 def items(records, runs, state, evidence, trees):
     """Assessments, decisions and open questions, newest event first."""
-    accepted = {r["id"]: r["accepted"]["version"] for r in requirements(records) if r["accepted"]}
+    accepted = accepted_versions(records)
     reviews = [r for r in records if r["body"]["type"] == "review"]
     by_id = {r["id"]: r for r in records}
     run_threads = {run["id"]: run["thread"] for run in runs}
@@ -91,12 +109,8 @@ def items(records, runs, state, evidence, trees):
         kind = "question" if body["type"] == "thread" else body["type"]
         thread = thread_of(body, run_threads, state["experiment"])
         cited = body.get("requirements") or []
-        files = cited_files(record, trees)
-        version = item_version(record["id"], files, cited, accepted)
-        review = review_status(version, reviews, item=record["id"])
-        measured = all(measurable(record, path, trees) for path in body.get("files") or [])
-        if not measured and review["freshness"] != "none":
-            review["freshness"] = "unknown"
+        shown, measured = standing(record, trees, accepted, reviews)
+        review = shown["review"]
         # Reports from before verdicts existed count as unclear.
         if kind == "question":
             asks = state["thread"][body["thread"]]["waiting_on"] == "you"
@@ -116,9 +130,7 @@ def items(records, runs, state, evidence, trees):
                 verdict=body.get("verdict"),
                 requirements=cited,
                 requirement_current=citations_current(cited, accepted),
-                files=files,
-                version=version,
-                review=review,
+                **shown,
                 basis="reported",
                 sources=["event:" + record["id"]],
             )
@@ -148,9 +160,9 @@ def open_questions(records):
 
 
 def measurable(record, path, trees):
-    """False if the worktree is gone, or the file is unreadable or unknown to Git."""
+    """False if the worktree is gone, or the file is unreadable, left out or unknown to Git."""
     tree = trees.get(record["worktree"])
-    if tree is None or tree.get(path, {}).get("hash") == UNREADABLE:
+    if tree is None or tree.get(path, {}).get("hash") == UNREADABLE or left_out(tree, path):
         return False
     return path in tree or path in record["observed"]
 
@@ -163,7 +175,7 @@ def cited_files(record, trees):
         live = (tree or {}).get(path, {}).get("hash")
         if live == UNREADABLE:
             live, status = None, "unknown"
-        elif tree is None or path not in observed:
+        elif tree is None or path not in observed or left_out(tree, path):
             status = "unknown"
         elif live is None:
             status = "missing"
@@ -177,6 +189,40 @@ def citation(ref):
     """Split `requirement:REQ-01@1`. The version is None if it cannot be read."""
     name, _, version = ref.removeprefix("requirement:").partition("@")
     return name, int(version) if version.isdecimal() and len(version) < 10 else None
+
+
+def cite(ref, requirements):
+    """The accepted version a report names, as (version, current, problem).
+
+    Without exactly that version there is only a problem in words. The current text
+    never stands in for it.
+    """
+    label = ref.removeprefix("requirement:")
+    name, version = citation(ref)
+    entry = next((r for r in requirements if r["id"] == name), None)
+    if not entry:
+        return None, None, f"Cited {label}, which is not an open or accepted requirement"
+    if not label.partition("@")[2]:
+        return None, None, f"Cited {name} without a version"
+    if not entry["accepted"]:
+        return None, None, f"Cited {label}, but {name} was never accepted"
+    said = next((old for old in entry["history"] if old["version"] == version), None)
+    if not said:
+        return None, None, f"Cited {label}, a version that was never accepted"
+    return said, entry["accepted"], None
+
+
+def next_requirement(records):
+    """The first free REQ number. A number already proposed, rejected or cited is not
+    free, so an old citation cannot come to mean a new requirement."""
+    used = set()
+    for body in (record["body"] for record in records):
+        names = [body["requirement"]] if body["type"] == "requirement_proposal" else []
+        names += [citation(ref)[0] for ref in body.get("requirements") or []]
+        for prefix, _, number in (name.partition("-") for name in names):
+            if prefix.upper() == "REQ" and number.isdecimal() and len(number) < 10:
+                used.add(int(number))
+    return f"REQ-{next(n for n in count(1) if n not in used):02}"
 
 
 def citations_current(cited, accepted):

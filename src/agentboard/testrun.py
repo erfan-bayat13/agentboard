@@ -11,9 +11,8 @@ import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-from .analysis import added_lines, is_test_file
+from .analysis import added_lines, is_code, is_test_file
 from .history import code_digest
-from .repository import snapshot
 
 LIMIT = 50
 
@@ -58,6 +57,14 @@ def untested(before, after, missed):
     return result
 
 
+def not_in_coverage(before, after, missed):
+    """Changed code the report does not mention, so what the tests reach there is unknown."""
+    return [
+        path for path, entry in after.items()
+        if is_code(path) and path not in missed and entry != before.get(path)
+    ]  # fmt: skip
+
+
 def fresh(path, started):
     """A report from an earlier run would describe other code."""
     file = Path(path)
@@ -73,11 +80,11 @@ def run(board, command, run=None, thread=None, agent=None, behaviors=(), junit_f
     if run and any(r["id"] == run for r in board.runs()) is False:
         raise ValueError("Unknown run")
     root = board.root_of(board.worktree)
-    tree = snapshot(root)
+    tree = board.snapshot(root)
     began, clock = time.time(), time.monotonic()
     code = subprocess.run(command).returncode
     # Files the tests wrote are not a later change, but an edit during the run is.
-    after = snapshot(root)
+    after = board.snapshot(root)
     if all(after.get(path) == entry for path, entry in tree.items()):
         tree = after
     body = dict(
@@ -94,7 +101,9 @@ def run(board, command, run=None, thread=None, agent=None, behaviors=(), junit_f
     if coverage_file:
         try:
             body["coverage"], missed = coverage(fresh(coverage_file, began))
-            body["untested"] = untested(board.baseline(run), tree, missed)
+            before = board.baseline(run)
+            body["untested"] = untested(before, tree, missed)
+            body["not_in_coverage"] = not_in_coverage(before, tree, missed)
         except (ValueError, OSError, KeyError, TypeError, AttributeError, ElementTree.ParseError) as error:
             problems.append(f"No coverage: {error}")
     counts = body.get("counts")

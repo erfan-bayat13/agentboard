@@ -44,6 +44,7 @@ without these reports, so never stop your work because a command failed.
   weaken a test or leave the scope. Cite requirements as "requirement:REQ-01@1".
 - Run tests through `uv run agentboard test`, so the result is measured and not only claimed.
 - Ask with `uv run agentboard event thread --thread ID --state waiting --json '{"question": "..."}'`.
-- Report a skill when you load it, before you edit. Skip this if `uv run agentboard hook` is set up.
+- Report a skill when you load it, before you edit. Do not report skills in Claude Code if
+  `.claude/settings.json` runs `uv run agentboard hook`, because the hook already records them.
 - `uv run agentboard project` prints the current state, `uv run agentboard event --help` every field.
 <!-- agentboard:end -->

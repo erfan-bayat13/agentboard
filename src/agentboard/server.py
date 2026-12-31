@@ -9,10 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import intent, overview, watchlist
+from . import impact, intent, overview, watchlist
 from .board import encode
-from .history import Conflict, hashes
-from .repository import snapshot
+from .history import Conflict, answers, check_seen, hashes
+from .privacy import secret
 
 HERE = Path(__file__).resolve().parent / "dashboard"
 ASSETS = {
@@ -26,7 +26,7 @@ ASSETS = {
             "fonts/archivo.woff2",
             "review/review.css", "review/review.js",
             "pages/pages.css", "pages/charts.js", "pages/findings.js",
-            "pages/decisions.js", "pages/code.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
+            "pages/decisions.js", "pages/code.js", "pages/watch.js", "pages/impact.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
         )
     },
 }  # fmt: skip
@@ -34,6 +34,7 @@ MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 MIME[".woff2"] = "font/woff2"
 MAX_BODY = 16384
 KEPT_TREES = 32
+MAX_REQUIREMENT = 1600  # characters
 
 
 def text_field(data, name, default=None):
@@ -78,6 +79,47 @@ class Api:
             raise ValueError("This file has no uncommitted change")
         return file
 
+    def impact(self, run):
+        """What one run touched, or the work since the last commit without a run."""
+        records, runs = self.board.records(), self.board.runs()
+        row = next((r for r in runs if r["id"] == run), None)
+        if run and not row:
+            raise ValueError("Unknown run")
+        worktree = row["worktree"] if row else self.board.worktree
+        root = self.board.root_of(worktree)
+        trees = {worktree: self.board.snapshot(root)} if root else {}
+        proof = self.board.evidence(trees)[run] if row else self.board.uncommitted(trees)
+        if proof is None:
+            raise ValueError("The worktree cannot be read")
+        return impact.build(row, proof, records, runs)
+
+    def files(self):
+        """Paths of the readable text files Git can see in the served worktree."""
+        root = self.board.root_of(self.board.worktree)
+        tree = self.board.snapshot(root) if root else {}
+        paths = [path for path, entry in tree.items() if "text" in entry]
+        return dict(worktree=self.board.worktree, paths=paths)
+
+    def file(self, path):
+        """One such file, for selecting code in it. `snapshot` leaves out ignored
+        files, links, anything outside the repository, binaries and large files."""
+        text = self.visible(path).get("text")
+        if text is None:
+            raise ValueError("This file is binary, a link or too large to show")
+        return dict(
+            worktree=self.board.worktree, path=path, lines=watchlist.split_lines(text),
+            functions=watchlist.functions(text, path), repeated=watchlist.repeated(text, path),
+        )  # fmt: skip
+
+    def visible(self, path):
+        root = self.board.root_of(self.board.worktree)
+        entry = self.board.snapshot(root, {path}).get(path) if root else None
+        if entry is None:
+            raise ValueError("Choose a file in this worktree that Git can see")
+        if secret(path):
+            raise ValueError("This file looks like a secret, so its text is never read here")
+        return entry
+
     def post(self, route, data):
         with self.lock:
             return self.ROUTES[route](self, data)
@@ -90,40 +132,46 @@ class Api:
         return {}
 
     def review(self, data):
+        after = self.board.position()  # before reading what the answer is compared with
         state, note = text_field(data, "state"), text_field(data, "note", "")
-        if "version" not in data and "target" not in data:  # the run page
+        version, seen = text_field(data, "version"), data.get("seen")
+        if seen is not None and not isinstance(seen, str):
+            raise ValueError("seen must be the ID of a review")
+        if "run" in data:  # the run page, which can show frozen evidence
             run, item = text_field(data, "run"), text_field(data, "item")
-            self.board.review(run, item, state, note)
-            return {}
+            return dict(id=self.board.review(run, item, state, note, version, seen))
         if ("item" in data) == ("target" in data):
             raise ValueError("Review one item or one target")
         body = dict(v=2, type="review", source="human", state=state, summary=note)
-        body["version"] = text_field(data, "version")
+        body["version"] = version
         if "target" in data:
             body["target"] = text_field(data, "target")
             body["worktree"] = text_field(data, "worktree")
             current = self.code(body["target"], body["worktree"])["version"]
+            subject = dict(target=body["target"], worktree=body["worktree"])
+            given = answers(current, self.board.records(), **subject)
         else:
             body["item"] = text_field(data, "item")
             view = overview.read(self.board)
             if body["item"].startswith("task/"):
-                return self.accept(body, view)
+                return self.accept(body, view, seen, after)
             item = next((i for i in view.items if i["id"] == body["item"]), None)
             if not item:
                 # Scope warnings and questions disappear when their evidence changes.
                 known = {r["id"] for r in view.records}
-                if body["item"] in known or body["item"].startswith(("scope/", "finding/")):
+                if body["item"] in known or body["item"].startswith(("scope/", "skill/", "finding/")):
                     raise Conflict("This item is no longer open")
                 raise ValueError("Unknown review item")
-            current = item["version"]
+            current, given = item["version"], item["answers"]
             # Link the run only if its own page lists the item. An inferred run does not.
             if item["run"]["basis"] in ("reported", "observed"):
                 body["run"] = item["run"]["value"]
         if body["version"] != current:
             raise Conflict("The evidence changed since this page was loaded")
-        return dict(id=self.board.record(body))
+        check_seen(given, seen)
+        return dict(id=self.board.record(body, after=after))
 
-    def accept(self, body, view):
+    def accept(self, body, view, seen, after):
         """Accept a whole task, or take that back."""
         found = overview.proofs(view)
         task = next((t for t in found if "task/" + str(t["run"]) == body["item"]), None)
@@ -133,9 +181,11 @@ class Api:
             raise Conflict("Review the decisions and warnings of this task first")
         if body["version"] != task["acceptance"]["version"]:
             raise Conflict("The code changed since this page was loaded")
-        return dict(id=self.board.record(body))
+        check_seen(task["acceptance"]["answers"], seen)
+        return dict(id=self.board.record(body, after=after))
 
     def intent(self, data):
+        after = self.board.position()
         records = self.board.records()
         if "proposal" in data:
             proposal, state = text_field(data, "proposal"), text_field(data, "state")
@@ -147,6 +197,16 @@ class Api:
                 body[name] = text_field(data, name)
             if not body["text"].strip():
                 raise ValueError("Write the requirement first")
+            if len(body["text"]) > MAX_REQUIREMENT:
+                raise ValueError(
+                    f"Use at most {MAX_REQUIREMENT:,} characters. This has {len(body['text']):,}"
+                )
+            if data.get("new") and any(
+                r["body"]["type"] == "requirement_proposal"
+                and r["body"]["requirement"] == body["requirement"]
+                for r in records
+            ):
+                raise Conflict(f"{body['requirement']} is already used")
             accepted = {
                 r["id"]: r["accepted"]["version"]
                 for r in intent.requirements(records)
@@ -154,27 +214,42 @@ class Api:
             }
             if body["base_version"] != accepted.get(body["requirement"]):
                 raise Conflict(f"{body['requirement']} changed since this page was loaded")
-        return dict(id=self.board.record(dict(body, v=2, source="human")))
+        return dict(id=self.board.record(dict(body, v=2, source="human"), after=after))
 
     def watch(self, data):
         target, active = text_field(data, "target"), data.get("active", True)
         if type(active) is not bool:
             raise ValueError("active must be true or false")
-        if active:
+        replaces, records = data.get("replaces"), self.board.records()
+        if replaces is not None and (
+            not active or replaces == target
+            or replaces not in watchlist.watched(records) or target in watchlist.selections(records)
+        ):  # fmt: skip
+            raise ValueError("Replace a watched target with a new one")
+        if active and "path" in data:
             path = text_field(data, "path")
-            root = self.board.root_of(self.board.worktree)
-            entry = snapshot(root, {path}).get(path) if root else None
-            if entry is None:
-                raise ValueError("Choose a file in this worktree that Git can see")
-            selector, version = checked_selector(entry, data.get("selector"), path)
+            selector, version = checked_selector(self.visible(path), data.get("selector"), path)
             body = dict(path=path, selector=selector, selected_version=version)
-        else:
-            record = watchlist.watched(self.board.records()).get(target)
+        elif active:  # Undo. The baseline stays, so a change made since still shows.
+            record = watchlist.selections(records).get(target)
             if not record:
                 raise ValueError("Unknown target")
-            body = {name: record["body"][name] for name in ("path", "selector")}
+            fields = ("path", "selector", "selected_version")
+            body = {name: record["body"][name] for name in fields if name in record["body"]}
+        else:
+            body = self.stop(records, target)
         body |= dict(v=2, type="watch", source="human", target=target, active=active)
-        return dict(id=self.board.record(body))
+        key = self.board.record(body)
+        if replaces is not None:
+            self.board.record(self.stop(records, replaces))
+        return dict(id=key)
+
+    def stop(self, records, target):
+        record = watchlist.watched(records).get(target)
+        if not record:
+            raise ValueError("Unknown target")
+        body = {name: record["body"][name] for name in ("path", "selector")}
+        return dict(body, v=2, type="watch", source="human", target=target, active=False)
 
     ROUTES = {"/visit": visit, "/review": review, "/intent": intent, "/watch": watch}
 
@@ -186,12 +261,21 @@ def checked_selector(entry, selector, path):
     if not isinstance(kind, str) or kind not in fields:
         raise ValueError("Select a file, a function or lines")
     found = watchlist.select(entry, selector, path)
-    # A posted hash names the lines the user saw.
-    seen = selector.get("hash") if kind == "lines" else None
-    if seen and found["version"] and (found["status"], found["version"]) != ("ok", seen):
-        raise Conflict("These lines changed since this page was loaded")
+    # A posted hash names the code the user saw.
+    seen = selector.get("hash")
+    if seen and (found["status"], found["version"]) != ("ok", seen):
+        raise Conflict("This code changed since this page was loaded")
     if found["status"] != "ok":
         raise ValueError(f"The selected code is {found['status']}")
+    if kind == "lines":
+        # Otherwise a copy would be followed without a word once these lines are deleted.
+        size = selector["end"] - selector["start"] + 1
+        copies = watchlist.find_block(watchlist.split_lines(entry["text"]), size, found["version"])
+        if len(copies) > 1:
+            raise ValueError(
+                f"The same lines appear {len(copies)} times in this file. "
+                "Include a line that differs, so that they can be found again"
+            )
     clean = {name: selector[name] for name in ("kind", *fields[kind])}
     if kind == "lines":
         clean["hash"] = found["version"]
@@ -270,6 +354,13 @@ def make_server(board, port, demo_mode=False):
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 target = text_field(values, "target")
                 self.send_json(api.code(target, text_field(values, "worktree")))
+            elif route == "/impact":
+                self.send_json(api.impact(parse_qs(query).get("run", [None])[-1]))
+            elif route == "/files":
+                self.send_json(api.files())
+            elif route == "/file":
+                values = {name: found[-1] for name, found in parse_qs(query).items()}
+                self.send_json(api.file(text_field(values, "path")))
             elif route == "/diff":
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 path = text_field(values, "path")

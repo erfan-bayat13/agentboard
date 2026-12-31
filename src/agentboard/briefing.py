@@ -5,6 +5,7 @@ docs/dev/contract.md.
 """
 
 from .history import ENTITIES, claim, moment, shown_at, thread_of
+from .privacy import left_out
 
 MILESTONE = ("id", "workstream", "title", "state", "blocked_by", "updated_at")
 THREAD = (
@@ -154,6 +155,8 @@ def changes(records, visit, trees, evidence=None, runs=()):
         if before is None or after is None:
             files.append(dict(worktree=name, path=None, status=None, basis="unknown"))
             continue
+        # A file left out since then was not deleted.
+        before = {path: known for path, known in before.items() if not left_out(after, path)}
         after = {path: entry["hash"] for path, entry in after.items()}
         for path in sorted(before.keys() | after.keys()):
             if before.get(path) != after.get(path):
