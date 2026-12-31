@@ -83,7 +83,7 @@ Common body fields are `v`, `type`, `source`, `agent`, `summary`, and optional `
 | `skill` | `skill`, `session` | agent, or `agentboard hook` with source `observed` |
 | `edit` | `session`, one path in `files`. Only the first edit of a file per session and agent | `agentboard hook` |
 | `test` | `outcome`, `tests`, `behaviors` | agent |
-| `test`, measured | also `command`, `exit_code`, `seconds`, `code` (digest of all files), `counts`, `failures`, `coverage`, `untested`. Only with source `observed` | `agentboard test` |
+| `test`, measured | also `command`, `exit_code`, `seconds`, `code` (digest of all files), `counts`, `failures`, `coverage`, `untested`, `not_in_coverage` (changed code files the coverage report does not mention). Only with source `observed` | `agentboard test` |
 | `requirement_proposal` | `requirement`, `kind`, `text`, `base_version` | agent or human |
 | `requirement_decision` | `proposal`, `state`: `accepted` or `rejected` | human |
 | `watch` | `target`, `path`, `selector`, `active`, `selected_version` (added by the server) | human |
@@ -283,7 +283,7 @@ Timing is always `inferred`, because the skill access itself is still an agent's
 
 The hook stores the skill name, the session ID and file paths. It never stores prompts, reasoning, commands or file content.
 
-**Findings.** Items of kind `finding` come from fixed rules in `analysis.py`, without a language model. They have `rule`, `label`, `line` and `about_tests`, and never `needs_you`. Rules read Python structure, dependency manifests of several languages and comments that silence a checker. Only what a change added counts, not older code. A file that does not parse gives no finding. A finding is a reason to look, not a verdict.
+**Findings.** Items of kind `finding` come from fixed rules in `analysis.py`, without a language model. They have `rule`, `label`, `line` and `about_tests`, and never `needs_you`. Rules read Python structure, dependency manifests of several languages and comments that silence a checker. Only what a change added counts, not older code. `assert True` cannot fail, so it does not count as an assertion. A file that does not parse gives no finding. A finding is a reason to look, not a verdict.
 
 **Without a run,** changes are compared with the last commit and `since_commit` is `true`. `code.files` lists every changed file once, against the last run that changed it.
 
@@ -291,14 +291,14 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 
 | State | Meaning |
 | --- | --- |
-| `proven` | Measured by AgentBoard, or decided by the user |
+| `proven` | Measured by AgentBoard, or decided by the user. The page says "Measured" or "Decided by you", after `basis` |
 | `weak` | Only an agent's claim, or a measurement that is partial or out of date |
 | `broken` | Contradicted: a conflict with an accepted requirement, a file outside the scope, a failed test or a requested change |
 | `missing` | Nothing is known |
 
-`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test counts as proven only if it was measured, passed, ran on the final files of the run and left nothing worth a look. A test or decision that names no run belongs to the latest run of its thread that had started by then. `acceptance` lets the user accept a task as a whole, or take that back with `pending`. Its `item` is `task/<run>` and its `version` covers the files the run changed, so a later change makes the answer stale. It is `null` while the task has any decision or scope warning, because those are answered one by one. It never changes the other steps: a failed test stays failed. Proven means that this step has evidence, not that the code is correct.
+`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test is `proven` only if it was measured, passed, ran on the final files of the run, left nothing worth a look and is known to reach every changed line that can run. Without coverage, or if a changed code file is not in the coverage report, its reach is unknown and it is `weak`. If no code file changed, coverage is not needed. `detail` says what is known. A test or decision that names no run belongs to the latest run of its thread that had started by then. `acceptance` lets the user accept a task as a whole, or take that back with `pending`. Its `item` is `task/<run>` and its `version` covers the files the run changed, so a later change makes the answer stale. It is `null` while the task has any decision or scope warning, because those are answered one by one. It never changes the other steps: a failed test stays failed. A check means that this step has evidence, not that the code is right.
 
-**Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
+**Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `not_in_coverage` is `null` without coverage and for older results. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
 
 **Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here.
 

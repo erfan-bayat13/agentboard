@@ -45,6 +45,7 @@ FIELDS = {
 # Written only by `agentboard test`, which measures them itself.
 MEASURED = {
     "command", "exit_code", "seconds", "code", "counts", "failures", "coverage", "untested",
+    "not_in_coverage",
 }  # fmt: skip
 MACHINE = {"edit"}  # written only by `agentboard hook`
 HUMAN = {"requirement_decision", "watch", "review"}
@@ -78,7 +79,7 @@ REQUIRED = {
 NAMES = {"workstream", "milestone", "thread", "experiment", "requirement", "target"}
 TIMES = {"occurred_at", "started_at", "ended_at", "expected_end"}
 LISTS = {"files", "workstreams", "requirements", "about", "tests", "behaviors"}
-LISTS |= {"alternatives", "failures"}
+LISTS |= {"alternatives", "failures", "not_in_coverage"}
 COUNTS = {"tokens", "base_version", "input", "output", "cache_read", "cache_write"}
 AMOUNTS = {"cost_usd", "context_percent", "seconds", "coverage"}
 

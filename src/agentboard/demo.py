@@ -262,7 +262,7 @@ def showcase(path):
             "test", minute, agent, source="observed", seconds=2.4, counts=counts,
             command="pytest --junitxml=report.xml --cov --cov-report=json",
             exit_code=int(bool(failures)), outcome="failed" if failures else "passed",
-            failures=failures, coverage=coverage, untested=untested,
+            failures=failures, coverage=coverage, untested=untested, not_in_coverage=[],
             code=code_digest(board.trees()["main"]),
             summary=f"{passed} passed" + (f", {len(failures)} failed" if failures else ""),
             **fields,

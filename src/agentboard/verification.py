@@ -53,6 +53,7 @@ def measured(records, runs, trees):
                     dict(path=path, lines=lines)
                     for path, lines in (body.get("untested") or {}).items()
                 ],
+                not_in_coverage=body.get("not_in_coverage"),
                 behaviors=body.get("behaviors") or [], worktree=record["worktree"],
                 thread=thread_of(body, run_threads, {}), run=body.get("run"),
                 agent=body.get("agent"), at=shown_at(record),

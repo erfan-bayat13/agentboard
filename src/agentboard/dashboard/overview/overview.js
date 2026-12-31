@@ -141,8 +141,9 @@ function log(project) {
   }).join('')}</tbody></table></details>`;
 }
 
-// How far each task is proven: a line that is solid only as long as the proof holds.
-const proofWords = {proven: 'Proven', weak: 'Not enough proof', broken: 'Contradicted', missing: 'Missing', given: ''};
+// How far each task is checked: a line that is solid up to the first step that is not. A check says nothing about correctness.
+const legend = {proven: 'Measured, or decided by you', weak: 'Only claimed, partly known or out of date', broken: 'Contradicted', missing: 'Nothing known'};
+const checkWords = ({state, basis}) => state === 'proven' ? basis === 'human' ? 'Decided by you' : 'Measured' : legend[state];
 const columns = {asked: 'You asked', chose: 'Agent chose', changed: 'Changed', tested: 'Tested', you: 'You'};
 const marks = {
   proven: '<circle r="9"/><path class="sign" d="M-4 0l3 3l5-6"/>', weak: '<circle class="open" r="8"/><path class="half" d="M0-8A8 8 0 0 0 0 8Z"/>',
@@ -152,7 +153,7 @@ function proofStep(step, held, whole) {
   const text = escape(step.summary), page = {tests: '/#tests', code: '/#code'}[step.ref];
   const label = page ? `<a href="${page}">${text}</a>` : step.ref ? `<button class="link" data-open="${escape(step.ref)}">${text}</button>` : text;
   return `<li class="${escape(step.state)} ${held ? 'held' : ''}"><svg viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true">${marks[step.state] ?? marks.missing}</svg>
-    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${proofWords[step.state] ? `<span class="unseen">${proofWords[step.state]}</span>` : ''}${whole ? accept(whole) : ''}</div></li>`;
+    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${checkWords(step) ? `<span class="unseen">${checkWords(step)}</span>` : ''}${whole ? accept(whole) : ''}</div></li>`;
 }
 
 function accept({item, review}) {
@@ -168,9 +169,8 @@ function proofRow(task) {
 function proof({proof: tasks}) {
   if (!tasks.length) return '';
   const whole = tasks.filter(task => !task.stops_at).length, recent = tasks.slice(0, 4), older = tasks.slice(4), key = ['proven', 'weak', 'broken', 'missing'];
-  const legend = {proven: 'measured, or decided by you', weak: 'claimed, partial or out of date', broken: 'contradicted', missing: 'nothing known'};
-  return `<h2>How far each task is proven</h2>
-    <p class="fine">${tasks.length === 1 ? `${tasks[0].run ? 'This task' : 'Your work since the last commit'} is ${whole ? '' : 'not '}proven all the way.` : whole ? `${whole} of ${tasks.length} tasks are proven all the way.` : `None of the ${tasks.length} tasks is proven all the way.`} The dark line ends where the proof does.${
+  return `<h2>How far each task is checked</h2>
+    <p class="fine">${tasks.length === 1 ? `${tasks[0].run ? 'This task' : 'Your work since the last commit'} is ${whole ? '' : 'not '}checked all the way.` : whole ? `${whole} of ${tasks.length} tasks ${whole === 1 ? 'is' : 'are'} checked all the way.` : `None of the ${tasks.length} tasks is checked all the way.`} The dark line ends at the first step that is not. A check does not mean that the code is right.${
       tasks.some(task => !task.run) ? ' Run <code>agentboard setup</code> so your agent reports tasks and decisions.' : ''}</p>
     <ul class="proof">${recent.map(proofRow).join('')}</ul>
     ${older.length ? `<details class="log" data-more="proof"><summary>${count(older.length, 'older task')}</summary><ul class="proof">${older.map(proofRow).join('')}</ul></details>` : ''}

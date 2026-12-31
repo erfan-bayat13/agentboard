@@ -1,9 +1,11 @@
 """How far the evidence for each task goes, from the request to the user's review.
 
 The request itself is `given`. Every later step is `proven`, `weak`, `broken` or `missing`. Only something AgentBoard measured
-or the user decided counts as proven. An agent's word alone is weak. No model is used.
+or the user decided counts as proven, which the page calls "Measured" or "Decided by you". It never means that the code is
+right. An agent's word alone is weak. No model is used.
 """
 
+from .analysis import is_code
 from .history import answers, code_digest, moment, review_status, shown_at
 from .intent import cite
 
@@ -119,8 +121,30 @@ def check_of(body):
     return body.get("command") or (*(body.get("tests") or ()), None, *(body.get("behaviors") or ()))
 
 
+def reach(body, proof):
+    """What a measured pass is known to reach, as (known to be complete, words)."""
+    if not any(is_code(file["path"]) and file["status"] != "deleted" for file in proof["files"]):
+        return True, "No code file changed"
+    if body.get("coverage") is None:
+        return False, "No coverage recorded, so what it reaches is unknown"
+    # Without this run's ID the changed lines were counted from the last commit.
+    if body.get("run") != proof["id"]:
+        return False, "Coverage was not compared with the start of this task"
+    if missed := [len(lines) for lines in (body.get("untested") or {}).values()]:
+        least = "At least " if max(missed) >= 50 else ""  # testrun.LIMIT
+        return False, f"{least}{count(sum(missed), 'changed line')} not reached"
+    if (absent := body.get("not_in_coverage")) is None:
+        return False, "Which changed files the coverage includes is unknown"
+    if absent:
+        return False, f"{count(len(absent), 'changed file')} not in the coverage, so what it reaches there is unknown"
+    return True, "Every changed line that can run was reached"
+
+
 def tested(tests, proof, findings):
-    """The newest result decides. An older failure of another check is never hidden."""
+    """The newest result decides. An older failure of another check is never hidden.
+
+    A pass counts as measured all the way only if it is also known what it reached.
+    """
     if not tests:
         return step("tested", "missing", "No test reported")
     last, body = tests[-1], tests[-1]["body"]
@@ -128,6 +152,8 @@ def tested(tests, proof, findings):
 
     def result(state, detail):
         summary = body.get("summary") or f"Tests {body.get('outcome') or 'without an outcome'}"
+        if measured and body["outcome"] == "passed" and not body.get("counts"):
+            summary = "Passed"
         return step("tested", state, summary, detail, body["source"], "tests", sources)
 
     if body.get("outcome") == "failed":
@@ -136,22 +162,22 @@ def tested(tests, proof, findings):
         return result("weak", "The outcome was not reported")
     results = {check_of(record["body"]): record for record in tests}
     failed = [r for r in results.values() if r["body"].get("outcome") == "failed"]
-    notes = []
+    first, notes, whole = "Claimed, not measured", [], False
+    if measured:
+        same = proof["current"] is not None and code_digest(proof["current"]) == body["code"]
+        first = "Measured on this code" if same else "Measured, but files changed since"
+        whole, words = reach(body, proof)
+        if (counts := body.get("counts")) and not counts["passed"]:
+            whole, words = False, "No test ran"
+        whole = whole and same
+        notes.append(words)
     if failed:
         notes.append("Another check failed before")
         sources.append("event:" + failed[-1]["id"])
-    if not measured:
-        notes.insert(0, "Claimed, not measured")
-    else:
-        if proof["current"] is None or code_digest(proof["current"]) != body["code"]:
-            notes.append("Files changed since")
-        if (counts := body.get("counts")) and not counts["passed"]:
-            notes.append("No test ran")
-        if missed := sum(len(lines) for lines in (body.get("untested") or {}).values()):
-            notes.append(f"{count(missed, 'changed line')} not reached")
     if findings:
         notes.append(f"{count(len(findings), 'thing')} worth a look in the tests")
-    return result("weak" if notes else "proven", ", ".join(notes) or "Measured on this code")
+    done = whole and not failed and not findings
+    return result("proven" if done else "weak", ". ".join([first, *notes]))
 
 
 def acceptance(run, proof, waiting, records):
