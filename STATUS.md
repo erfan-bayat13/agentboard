@@ -32,7 +32,7 @@ Try it with `uv run agentboard demo` or `--case solo`.
 
 ## Git
 
-Work happens on the branch `dashboard-core`, with a pull request into `master`. Merge it with a merge commit, not a squash, if work continues on the branch.
+Pull requests 1 and 2 are merged into `master` as squashes. Start each new branch from the current `master`, not from a merged branch.
 
 ## Live reports
 
