@@ -32,7 +32,7 @@ Try it with `uv run agentboard demo` or `--case solo`.
 
 ## Git
 
-Work happens on the local branch `dashboard-core`, which has not been pushed. It starts from `d1-dashboard-layouts`.
+Work happens on the branch `dashboard-core`, with a pull request into `master`. Merge it with a merge commit, not a squash, if work continues on the branch.
 
 ## Live reports
 
