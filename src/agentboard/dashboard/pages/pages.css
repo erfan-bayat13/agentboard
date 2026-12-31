@@ -64,6 +64,22 @@
 .files .functions{display:block}
 .files .diff{padding-bottom:14px}
 
+/* Code you watch */
+.watch .findings p{font-size:14px}
+.watch li :is(.fine,.wait,.none){color:inherit}
+.watch li :is(.fine,.wait,.none)::before{content:"";display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;background:#2f9e6e}
+.watch li .wait::before{background:var(--wait)}
+.watch li .none::before{background:#a3a7c2}
+.watch p:empty{display:none}
+.watch form{margin-top:12px;align-items:center}
+.watch input[type=number]{width:100px;flex:none;min-width:0}
+.watch .grow{flex:0 1 560px}
+.watch :is(select,[name=path]){flex:1;min-width:0}
+.watch h4{margin-top:20px;color:#1b1f42;font-weight:600}
+.watch [data-line]{cursor:pointer;min-height:1.7em;white-space:pre}
+.watch [data-line]::before{content:attr(data-line);display:inline-block;min-width:3.5ch;margin-right:1.5ch;text-align:right;color:#5b5f7d}
+.watch pre{margin-top:8px}
+
 /* Tests */
 .page .latest{border-left:4px solid #a3a7c2;padding:2px 0 2px 20px}
 .page .latest.passed{border-color:#2f9e6e}

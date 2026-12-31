@@ -26,7 +26,7 @@ ASSETS = {
             "fonts/archivo.woff2",
             "review/review.css", "review/review.js",
             "pages/pages.css", "pages/charts.js", "pages/findings.js",
-            "pages/decisions.js", "pages/code.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
+            "pages/decisions.js", "pages/code.js", "pages/watch.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
         )
     },
 }  # fmt: skip
@@ -77,6 +77,31 @@ class Api:
         if not file:
             raise ValueError("This file has no uncommitted change")
         return file
+
+    def files(self):
+        """Paths of the readable text files Git can see in the served worktree."""
+        root = self.board.root_of(self.board.worktree)
+        tree = snapshot(root) if root else {}
+        paths = [path for path, entry in tree.items() if "text" in entry]
+        return dict(worktree=self.board.worktree, paths=paths)
+
+    def file(self, path):
+        """One such file, for selecting code in it. `snapshot` leaves out ignored
+        files, links, anything outside the repository, binaries and large files."""
+        text = self.visible(path).get("text")
+        if text is None:
+            raise ValueError("This file is binary, a link or too large to show")
+        return dict(
+            worktree=self.board.worktree, path=path, lines=watchlist.split_lines(text),
+            functions=watchlist.functions(text, path),
+        )  # fmt: skip
+
+    def visible(self, path):
+        root = self.board.root_of(self.board.worktree)
+        entry = snapshot(root, {path}).get(path) if root else None
+        if entry is None:
+            raise ValueError("Choose a file in this worktree that Git can see")
+        return entry
 
     def post(self, route, data):
         with self.lock:
@@ -160,21 +185,36 @@ class Api:
         target, active = text_field(data, "target"), data.get("active", True)
         if type(active) is not bool:
             raise ValueError("active must be true or false")
-        if active:
+        replaces, records = data.get("replaces"), self.board.records()
+        if replaces is not None and (
+            not active or replaces == target
+            or replaces not in watchlist.watched(records) or target in watchlist.selections(records)
+        ):  # fmt: skip
+            raise ValueError("Replace a watched target with a new one")
+        if active and "path" in data:
             path = text_field(data, "path")
-            root = self.board.root_of(self.board.worktree)
-            entry = snapshot(root, {path}).get(path) if root else None
-            if entry is None:
-                raise ValueError("Choose a file in this worktree that Git can see")
-            selector, version = checked_selector(entry, data.get("selector"), path)
+            selector, version = checked_selector(self.visible(path), data.get("selector"), path)
             body = dict(path=path, selector=selector, selected_version=version)
-        else:
-            record = watchlist.watched(self.board.records()).get(target)
+        elif active:  # Undo. The baseline stays, so a change made since still shows.
+            record = watchlist.selections(records).get(target)
             if not record:
                 raise ValueError("Unknown target")
-            body = {name: record["body"][name] for name in ("path", "selector")}
+            fields = ("path", "selector", "selected_version")
+            body = {name: record["body"][name] for name in fields if name in record["body"]}
+        else:
+            body = self.stop(records, target)
         body |= dict(v=2, type="watch", source="human", target=target, active=active)
-        return dict(id=self.board.record(body))
+        key = self.board.record(body)
+        if replaces is not None:
+            self.board.record(self.stop(records, replaces))
+        return dict(id=key)
+
+    def stop(self, records, target):
+        record = watchlist.watched(records).get(target)
+        if not record:
+            raise ValueError("Unknown target")
+        body = {name: record["body"][name] for name in ("path", "selector")}
+        return dict(body, v=2, type="watch", source="human", target=target, active=False)
 
     ROUTES = {"/visit": visit, "/review": review, "/intent": intent, "/watch": watch}
 
@@ -186,12 +226,21 @@ def checked_selector(entry, selector, path):
     if not isinstance(kind, str) or kind not in fields:
         raise ValueError("Select a file, a function or lines")
     found = watchlist.select(entry, selector, path)
-    # A posted hash names the lines the user saw.
-    seen = selector.get("hash") if kind == "lines" else None
-    if seen and found["version"] and (found["status"], found["version"]) != ("ok", seen):
-        raise Conflict("These lines changed since this page was loaded")
+    # A posted hash names the code the user saw.
+    seen = selector.get("hash")
+    if seen and (found["status"], found["version"]) != ("ok", seen):
+        raise Conflict("This code changed since this page was loaded")
     if found["status"] != "ok":
         raise ValueError(f"The selected code is {found['status']}")
+    if kind == "lines":
+        # Otherwise a copy would be followed without a word once these lines are deleted.
+        size = selector["end"] - selector["start"] + 1
+        copies = watchlist.find_block(watchlist.split_lines(entry["text"]), size, found["version"])
+        if len(copies) > 1:
+            raise ValueError(
+                f"The same lines appear {len(copies)} times in this file. "
+                "Include a line that differs, so that they can be found again"
+            )
     clean = {name: selector[name] for name in ("kind", *fields[kind])}
     if kind == "lines":
         clean["hash"] = found["version"]
@@ -270,6 +319,11 @@ def make_server(board, port, demo_mode=False):
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 target = text_field(values, "target")
                 self.send_json(api.code(target, text_field(values, "worktree")))
+            elif route == "/files":
+                self.send_json(api.files())
+            elif route == "/file":
+                values = {name: found[-1] for name, found in parse_qs(query).items()}
+                self.send_json(api.file(text_field(values, "path")))
             elif route == "/diff":
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 path = text_field(values, "path")
