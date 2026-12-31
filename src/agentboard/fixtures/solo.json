@@ -1,0 +1,44 @@
+{
+ "files": {
+  "P0": {"path": "parser.py", "lines": [
+    "def parse(text):",
+    "    rows = []",
+    "    for line in text.split(\"\\n\"):",
+    "        rows.append(line.split(\",\"))",
+    "    return rows"
+  ]},
+  "S0": {"path": "setup.cfg", "lines": [
+    "[metadata]",
+    "name = my-tool"
+  ]},
+  "P1": {"path": "parser.py", "lines": [
+    "def parse(text):",
+    "    rows = []",
+    "    for line in text.split(\"\\n\"):",
+    "        if not line:",
+    "            continue",
+    "        rows.append(line.split(\",\"))",
+    "    return rows"
+  ]},
+  "N1": {"path": "notes.md", "lines": [
+    "Try splitlines."
+  ]},
+  "P2": {"path": "parser.py", "lines": [
+    "def parse(text):",
+    "    return [line.split(\",\") for line in text.splitlines() if line]"
+  ]},
+  "S1": {"path": "setup.cfg", "lines": [
+    "[metadata]",
+    "name = my-tool",
+    "version = 0.2.0"
+  ]},
+  "S2": {"path": "setup.cfg", "lines": [
+    "[metadata]",
+    "name = my-tool",
+    "version = 0.3.0"
+  ]}
+ },
+ "commit": {"at": "2026-12-30T17:30:00Z", "files": ["P0", "S0"]},
+ "run": {"key": "c0d1e2f3a4b5", "at": "2026-12-30T17:55:00Z", "task": "Speed up the parser", "scope": ["parser.py"]},
+ "visit": {"at": "2026-12-30T18:10:00Z", "through_seq": 0}
+}

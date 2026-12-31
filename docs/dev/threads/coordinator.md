@@ -14,6 +14,12 @@ Editing: STATUS.md, docs/dev/. The user is closing the other sessions and contin
 - B1 is done. The user asked for parallel subagents.
 - Next concrete action: review wave 2 of the [plan](../dashboard-plan.md#build-order), commit it, then start wave 3.
 
+## Notes for wave 3
+
+- I2: `POST /watch` must add `selected_version` using `watchlist.select`. Storage does not add it.
+- I1: demo cases take the project name from their folder, so use `<temp>/training-lab` and `<temp>/my-tool`.
+- U4: a skill use can have `path: null`.
+
 ## Checkpoints
 
 - 2026-12-31 10:27 UTC: the user asked this session to act as coordinator. Read all threads, wrote the plan, corrected outdated lines in layouts.md and refreshed STATUS.md. `uv run python -m unittest` passed 5 tests on the unchanged code.
