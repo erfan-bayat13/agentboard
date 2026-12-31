@@ -64,7 +64,7 @@ async function save(path, body, done, form) {
     if (error.conflict || error.status === 403) await load();
     else $('#status').textContent = '';
     $('#error').textContent = 'Not saved. ' + (error.conflict
-      ? 'The project changed while this page was open. Your text is kept. Check the current version, then try again.'
+      ? 'The project changed while this page was open. Anything you typed is kept. Check the current version, then try again.'
       : error.status === 403 ? 'The server refused the change, as it does after a restart. Try again.' : error.message);
     throw error;
   } finally { saving = false; }
