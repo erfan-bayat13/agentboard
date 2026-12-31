@@ -246,9 +246,11 @@ Returning a file to exactly the bytes that were approved makes that approval cur
 
 **Skill timing** is `before`, `after` or `unknown`, relative to the first observed change of the cited file in that run (AB-012). A reported edit never decides it.
 
-- `before`: the report was *received* while the file still matched the run baseline, and the file changed later. The access cannot be later than its report.
-- `after`: an earlier record already shows changed content, and the report's `occurred_at` is later than that record. This relies on the agent's clock. A late report alone does not prove late access.
-- `unknown`: everything else, including existing data.
+- `before`: the report was *received* while the file still matched the run baseline, no earlier record shows a change, and the file changed later. The access cannot be later than its report.
+- `after`: an earlier record already shows changed content, and the report's `occurred_at` is later than that record. This relies on the agent's clock. A late report alone does not prove late access, and an `occurred_at` after the report's own receipt is a wrong clock and proves nothing. Restoring the file later does not undo the first change.
+- `unknown`: everything else, including existing data. A report that names no file has one use with `path: null`.
+
+Only content changes count, not file mode changes.
 
 The exact edit time is not known, only the first record that shows the change. The UI says "loaded after the file had already changed" and does not present the gap as time since the edit.
 
