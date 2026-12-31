@@ -75,8 +75,10 @@ function figure(entry, {project, slot, actions}) {
   }
   const file = entry.item?.files[0], target = entry.targets[0];
   if (entry.kind === 'scope' && file && entry.item.run?.value || target || file && entry.item.run?.value) return slot(async () => {
-    const found = target && !entry.item ? await actions.code(target.id, target.worktree)
+    let found = target && !entry.item ? await actions.code(target.id, target.worktree)
       : (await actions.run(entry.item.run.value)).files.find(other => other.path === (target?.path ?? file.path));
+    // Without a run, work is compared with the last commit.
+    if (target && !found?.run && !found?.diff) found = await actions.diff(target.worktree, target.path).catch(() => null);
     return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : '<p class="fine">No diff is available for this file.</p>';
   });
   return '';
@@ -93,7 +95,7 @@ function quote(entry, project) {
 function card(entry, context) {
   const {project} = context, {item, targets} = entry;
   const several = targets.length > 1 ? ` in ${list(targets.map(target => escape(target.worktree)))}` : '';
-  const title = item?.summary ?? (entry.kind === 'code' ? `${place(targets[0])} ${gone[targets[0].status] ?? 'changed'}` : entry.kind === 'proposal' ? entry.proposal.text : titled(project.threads, entry.thread));
+  const title = item?.summary ?? (entry.kind === 'code' ? `${place(targets[0])} ${targets[0].places ? 'now matches several places' : gone[targets[0].status] ?? 'changed'}` : entry.kind === 'proposal' ? entry.proposal.text : titled(project.threads, entry.thread));
   const failed = item?.kind === 'question' && project.tests.reports.filter(report => report.thread === entry.thread).at(-1);
   const notes = [
     item && targets.length ? `This also changed <b>${escape(place(targets[0]))}</b>${several}, which you marked as critical.` : several && `Changed${several}.`,
@@ -199,7 +201,7 @@ export async function render(root, project, actions) {
   const waiting = decisions(project), pins = new Map(waiting.filter(entry => entry.item).map(entry => [entry.item.id, entry])), slots = [];
   const calls = new Map(), once = (key, start) => calls.get(key) ?? calls.set(key, start()).get(key);
   const context = {project, slot: load => `<div data-slot="${slots.push(load) - 1}"><p class="fine">Loading the change…</p></div>`,
-    actions: {run: id => once('run ' + id, () => actions.run(id)), code: (id, tree) => once(`code ${id} ${tree}`, () => actions.code(id, tree))}};
+    actions: {run: id => once('run ' + id, () => actions.run(id)), code: (id, tree) => once(`code ${id} ${tree}`, () => actions.code(id, tree)), diff: actions.diff}};
   root.innerHTML = `<div class="wide">${headline(project, waiting)}<div class="board"></div>${log(project)}
     ${proof(project)}
     <h2 id="needs">Needs you</h2>${waiting.length ? `<div class="decisions">${waiting.map(entry => card(entry, context)).join('')}</div>` : '<p class="fine">Nothing is waiting for you.</p>'}

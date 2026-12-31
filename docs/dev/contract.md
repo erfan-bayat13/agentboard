@@ -81,7 +81,7 @@ Common body fields are `v`, `type`, `source`, `agent`, `summary`, and optional `
 | `usage` | `tokens` (delta), `phase`, `model`, `input`, `output`, `cache_read`, `cache_write`, `cost_usd` | agent |
 | `meter` | `session`, `model`, `cost_usd`, `context_percent`, `limits`: a list of `name`, `used_percent`, `resets_at`. The latest reading per session counts, unlike the deltas of `usage` | agent or `agentboard statusline` |
 | `skill` | `skill`, `session` | agent, or `agentboard hook` with source `observed` |
-| `edit` | `session`, one path in `files`. Only the first edit of a file per session and agent | `agentboard hook` |
+| `edit` | `session`, one path in `files`. Only the first edit of a file per session, agent and set of open runs. Files changed by shell commands or scripts give no event | `agentboard hook` |
 | `test` | `outcome`, `tests`, `behaviors` | agent |
 | `test`, measured | also `command`, `exit_code`, `seconds`, `code` (digest of all files), `counts`, `failures`, `coverage`, `untested`. Only with source `observed` | `agentboard test` |
 | `requirement_proposal` | `requirement`, `kind`, `text`, `base_version` | agent or human |
@@ -174,13 +174,15 @@ There is no "on track" value (AB-015), because the absence of reported problems 
 
 ### Critical code
 
-Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `answers`, `needs_you`, `basis` and `sources`. `selected_version` is the version recorded when the user selected the code.
+Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `answers`, `needs_you`, `basis`, `sources`, `start`, `end` and `places`. `start` and `end` are the current lines, or `null`. `places` counts the matches when a line block is ambiguous, otherwise it is `null`. `selected_version` is the version recorded when the user selected the code.
 
 Every change to selected code needs you, including code never reviewed (AB-010). `needs_you` is therefore true when `version` differs from the last reviewed version, or from `selected_version` if there is no review. Unchanged code does not need you.
 
 - **Deleted or unreadable code** needs you once. Its `version` starts with `missing` or `unavailable`, so it can be reviewed like any other change, and the next change alerts again.
-- **Line ranges** are found again after they move, using the text last accepted in that worktree or else the selected text. If the text matches several places the target is `unavailable`.
-- **Worktrees.** A target is listed where it was selected, and in other worktrees when it needs you there. A worktree that never had the file raises no alert. If the worktree where it was selected was removed, the target is followed in `main`.
+- **Line ranges** are found again after they move, using the text last accepted in that worktree or else the selected text. If the text matches several places the target is `unavailable` with `places` set, and none of them is followed. A new selection must be unique in its file. Otherwise its copy would be followed without a word once the selected lines are deleted.
+- **Selecting again** makes a new target that replaces the old one, so reviews of the old text cannot apply to it.
+- **Stopping and undo.** Watching a stopped target again without a `path` restores the original selection, its baseline and its reviews. A change made in between still needs you.
+- **Worktrees.** Code is selected in the worktree the page serves. A target is listed where it was selected, and in other worktrees when it needs you there. A worktree that never had the file raises no alert. If the worktree where it was selected was removed, the target is followed in `main`.
 - **Approval by content.** Accepting a version covers identical text in every worktree. A revision request does not carry over.
 
 The UI merges `items` and `targets` with `needs_you: true` into one list. Targets have no workstream, so they do not affect workstream state.
@@ -279,7 +281,7 @@ The exact edit time is not known, only the first record that shows the change. T
 
 Timing is always `inferred`, because the skill access itself is still an agent's report. `loads` counts observed accesses and stays unknown until an adapter can see them. It must not be filled from reports.
 
-**Skill log.** `skill_log[]` has one entry per use, newest first. `ready` and `late` list the files first edited after and before the use, `unknown` those without a known order. With basis `observed`, a tool hook saw both the use and the edits of the same session and agent, so the order is observed. With basis `reported`, the order is the inferred timing above. `run` is filled for an observed use only if exactly one run was open in that worktree. `available_skills` names the skills kept in the repository. Loading a skill never proves that it was followed.
+**Skill log.** `skill_log[]` has one entry per use, newest first. `ready` and `late` list the files first edited after and before the use, `unknown` those without a known order. With basis `observed`, a tool hook saw both the use and the edits of the same session and agent, so the order of those edits is observed. `unseen` lists the files that changed in the run without any edit the hook saw while the run was open, for example through a shell command. When they changed is unknown, so they are never in `ready` or `late`. It is `null` for a reported use, without exactly one open run, or if the worktree is gone. A file with a seen edit may still have been changed earlier in a way the hook could not see, so the UI speaks of the first seen edit. With basis `reported`, the order is the inferred timing above. `run` is filled for an observed use only if exactly one run was open in that worktree. `available_skills` names the skills kept in the repository. Loading a skill never proves that it was followed.
 
 The hook stores the skill name, the session ID and file paths. It never stores prompts, reasoning, commands or file content.
 
@@ -407,7 +409,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"skill":"cuda-review","reports":1,"loads":{"value":null,"basis":"unknown","sources":[]},"uses":[{"thread":"cuda-fft","path":"kernels/fft.cu","timing":{"value":"after","basis":"inferred","sources":["event:e13","event:e14"]}}],"basis":"reported","sources":["event:e14"]}
  ],
  "skill_log":[
-  {"event":"event:e14","skill":"cuda-review","agent":"worker-a","at":"2026-12-30T22:10:00Z","basis":"reported","run":"0f1e2d3c4b5a","thread":"cuda-fft","ready":[],"late":["kernels/fft.cu"],"unknown":[],"edits":[]}
+  {"event":"event:e14","skill":"cuda-review","agent":"worker-a","at":"2026-12-30T22:10:00Z","basis":"reported","run":"0f1e2d3c4b5a","thread":"cuda-fft","ready":[],"late":["kernels/fft.cu"],"unknown":[],"edits":[],"unseen":null}
  ],
  "available_skills":[],
  "tests":{"reports":[],"changed_files":[],"coverage":{"value":null,"basis":"unknown","sources":[]},"measured":[],"suite":{"worktree":"main","files":[]},"changes":[]},
@@ -516,12 +518,14 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | `GET /data?<run>` | existing | Items also have `version`, `review` as in `/project` and `answers` |
 | `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
+| `GET /files` | none | Paths of the text files Git can see in the served worktree |
+| `GET /file?path=<path>` | one of those paths | `worktree`, `path`, `lines` and `functions` (`name`, `start`, `end`, `hash`), which is `null` unless the file is Python that parses. Refuses ignored files, links, binaries, files over the snapshot limit and paths outside the worktree |
 | `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `seen`. `run` with an `item` compares with that run, as the Runs page does | 409 if the evidence changed or another answer was saved |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |
 | `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose, with `new: true` for a new ID. Proposing never accepts | 409 if `base_version` is outdated, or if a `new` ID was ever proposed. 400 if the text is blank or longer than 1,600 characters |
-| `POST /watch` | `target`, `path`, `selector`, `active` | Path must be inside the worktree |
+| `POST /watch` | `target`, `path`, `selector`, and optionally `replaces`, a watched target this one takes the place of. `target` and `active: false` stop watching. `target` alone undoes that | Path must be inside the worktree. 409 if the code no longer matches the `hash` in the selector |
 
-A `selector` is `{"kind":"file"}`, `{"kind":"function","name":"Trainer.step"}` or `{"kind":"lines","start":10,"end":42,"hash":"…"}`. The line hash lets B4 find moved text or report it missing.
+A `selector` is `{"kind":"file"}`, `{"kind":"function","name":"Trainer.step"}` or `{"kind":"lines","start":10,"end":42,"hash":"…"}`. A function or file selector may carry a `hash` too when it is posted, naming the code the user saw. It is not stored. The line hash lets B4 find moved text or report it missing.
 
 All POST routes keep the loopback, Host, Origin and token checks. All strings from reports and repositories are untrusted text for the UI to escape.
 

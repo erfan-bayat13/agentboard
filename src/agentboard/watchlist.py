@@ -23,8 +23,9 @@ def split_lines(text):
     return lines if lines[-1] else lines[:-1]
 
 
-def result(status, text=None, start=None, end=None, version=None):
-    return dict(status=status, text=text, start=start, end=end, version=version)
+def result(status, text=None, start=None, end=None, version=None, places=None):
+    """`places` counts the matches of a line block that could not be followed."""
+    return dict(status=status, text=text, start=start, end=end, version=version, places=places)
 
 
 def select(entry, selector, path=None):
@@ -53,33 +54,59 @@ def select(entry, selector, path=None):
     return result("unavailable")
 
 
-def select_function(text, wanted):
-    """Of several definitions with one name, take the last. Python does the same."""
-    found = None
+def definitions(text):
+    """Every function by its qualified name, or None if the text does not parse.
+    Of several definitions with one name, take the last. Python does the same."""
+    found = {}
 
     def visit(node, prefix):
-        nonlocal found
         for child in ast.iter_child_nodes(node):
             name = prefix
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 name = prefix + child.name
-                if name == wanted and not isinstance(child, ast.ClassDef):
-                    found = child
+                if not isinstance(child, ast.ClassDef):
+                    found[name] = child
                 name += "."
             visit(child, name)
 
     try:
         visit(ast.parse(text.removeprefix("\ufeff")), "")
     except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    return found
+
+
+def select_function(text, wanted):
+    known = definitions(text)
+    if known is None:
         return result("unavailable")
-    if not found:
+    if wanted not in known:
         return result("missing")
-    lines, start = split_lines(text), found.lineno
+    return cut(split_lines(text), known[wanted])
+
+
+def cut(lines, found):
+    """The lines of a function, with its decorators."""
+    start = found.lineno
     if found.decorator_list:
         start = found.decorator_list[0].lineno
         while not lines[start - 1].lstrip().startswith("@"):  # "@(" on its own line
             start -= 1
     return excerpt("ok", lines, start, found.end_lineno)
+
+
+def functions(text, path):
+    """The functions a user can choose from, in file order. None if the file is not
+    Python or does not parse."""
+    known = definitions(text) if path.endswith((".py", ".pyi")) else None
+    if known is None:
+        return None
+    lines = split_lines(text)
+    found = [(name, cut(lines, node)) for name, node in known.items()]
+    return [
+        dict(name=name, start=part["start"], end=part["end"], hash=part["version"])
+        for name, part in sorted(found, key=lambda pair: pair[1]["start"])
+    ]
 
 
 def excerpt(status, lines, start, end):
@@ -96,25 +123,47 @@ def select_lines(text, start, end, wanted):
     if not wanted or here["version"] == wanted:
         return here
     size = end - start + 1
-    matches = [
-        first
-        for first in range(1, len(lines) - size + 2)
-        if digest("\n".join(lines[first - 1 : first - 1 + size])) == wanted
-    ]
+    matches = find_block(lines, size, wanted)
     if len(matches) > 1:
-        return result("unavailable")
+        return result("unavailable", places=len(matches))
     if matches:
         return excerpt("moved", lines, matches[0], matches[0] + size - 1)
     return here
 
 
-def watched(records):
-    """The latest selection of each target, without the ones switched off."""
-    latest = {}
+def find_block(lines, size, wanted):
+    """The first line of every block of this size with this hash."""
+    return [
+        first
+        for first in range(1, len(lines) - size + 2)
+        if digest("\n".join(lines[first - 1 : first - 1 + size])) == wanted
+    ]
+
+
+def selections(records):
+    """The latest selection of each target, whether or not it is still watched.
+
+    Watching the same selection again after stopping is an undo, so the original
+    record stands, with its worktree.
+    """
+    found = {}
     for record in records:
         body = record["body"]
         if body["type"] == "watch" and body.get("source") == "human":
-            latest[body["target"]] = record
+            before = found.get(body["target"])
+            if body.get("active") is not False and not (before and before["body"] == body):
+                found[body["target"]] = record
+    return found
+
+
+def watched(records):
+    """The latest selection of each target, without the ones switched off."""
+    latest, chosen = {}, selections(records)
+    for record in records:
+        body = record["body"]
+        if body["type"] == "watch" and body.get("source") == "human":
+            on = body.get("active") is not False
+            latest[body["target"]] = chosen[body["target"]] if on else record
     return {k: r for k, r in latest.items() if r["body"].get("active") is not False}
 
 
@@ -133,7 +182,7 @@ def locate(records, trees, worktree, target, body):
     if selector.get("kind") == "lines" and approved.get("state") == "accepted":
         anchor = dict(selector, hash=approved.get("version"))
         found = select(entry, anchor, path)
-        if found["version"] != approved.get("version"):
+        if found["version"] != approved.get("version") and not found["places"]:
             found = None
     found = found or select(entry, selector, path)
     if not found["version"]:
@@ -212,6 +261,7 @@ def targets(records, trees, evidence):
                     answers=answers(version, records, target=target, worktree=worktree),
                     needs_you=needs_you, basis="observed",
                     sources=["event:" + record["id"]],
+                    start=found["start"], end=found["end"], places=found["places"],
                 )
             )  # fmt: skip
     return entries

@@ -51,6 +51,7 @@ FINDINGS = module("pages/findings.js", LINKS)
 LINKS |= {
     "/overview/overview.js": OVERVIEW, "/pages/charts.js": CHARTS, "/pages/findings.js": FINDINGS,
 }  # fmt: skip
+LINKS["/pages/watch.js"] = module("pages/watch.js", LINKS)
 PAGES = ("decisions", "code", "tests", "skills", "usage")
 MODULES = [OVERVIEW, *(module(f"pages/{name}.js", LINKS) for name in PAGES)]
 
@@ -186,12 +187,54 @@ class Overview(unittest.TestCase):
         self.assertIn("0 tokens reported", text)
         self.assertIn("bot 0", text)
 
+    def test_skill_order_says_no_more_than_was_seen(self):
+        def page(**use):
+            project = example()
+            project["skill_log"][0].update(dict(basis="observed", ready=[], late=[], unseen=[]) | use)
+            return words(draw(project))
+
+        text = page(unseen=["a.py", "b.py", "c.py"])
+        self.assertIn("3 files changed in ways the hook could not see, so the order is unknown: a.py , b.py , c.py", text)
+        self.assertIn("Order unknown", text)
+        for claim in ("Loaded before", "Loaded after", "Too late", "In time"):
+            self.assertNotIn(claim, text)
+        mixed = page(ready=["b.py"], unseen=["c.py"])
+        self.assertIn("Loaded before the edits that were seen, the rest is unknown", mixed)
+        self.assertIn("In time for the first seen edit of b.py", mixed)
+        self.assertIn("Whether other files changed is unknown", page(unseen=None))
+        # An agent's report is not a load the hook saw.
+        reported = page(basis="reported", ready=["a.py"], unseen=None)
+        self.assertIn("Reported before the file changed", reported)
+        self.assertNotIn("Load seen", reported)
+
+    def test_watched_code_and_its_state(self):
+        project = example()
+        same = {"needs_you": False, "places": None, "version": "v", "start": 1, "end": 2}
+        lines = {"kind": "lines", "start": 1, "end": 2}
+        states = (
+            ({}, "Unchanged since you selected it."),
+            (dict(needs_you=True), "Changed since you selected it."),
+            (dict(needs_you=True, review=dict(UNREVIEWED, state="accepted", freshness="stale")), "Changed since your review."),
+            (dict(status="moved", start=8, end=9), "Moved to lines 8–9. The text is the same."),
+            (dict(status="unavailable", places=2, needs_you=True), "Ambiguous. The text you selected is now in 2 places"),
+            (dict(status="missing", version="missing", needs_you=True), "Gone. The file no longer exists."),
+            (dict(status="unavailable", needs_you=True), "Unknown. The code cannot be read"),
+        )  # fmt: skip
+        for fields, expected in states:
+            with self.subTest(expected):
+                project["targets"] = [target("main") | same | dict(selector=lines) | fields]
+                html = draw(project)
+                self.assertIn(expected, words(html))
+                again = fields.get("places") or fields.get("status") in ("moved", "missing") or fields.get("needs_you") and "status" not in fields
+                self.assertEqual("data-again=" in html, bool(again))
+                self.assertIn('data-stop="loop"', html)
+
     def test_project_text_is_escaped(self):
         def poison(value, key=None):
             if isinstance(value, dict):
                 return {k: poison(v, k) for k, v in value.items()}
             if isinstance(value, list):
-                named = key in ("failures", "alternatives", "available_skills", "ready", "late")
+                named = key in ("failures", "alternatives", "available_skills", "ready", "late", "unknown", "unseen")
                 return [poison(v, "text" if named else None) for v in value]
             text = ("title", "summary", "reason", "question", "next_action", "result", "agent",
                     "path", "text", "status", "name", "task", "worktree", "skill", "model",

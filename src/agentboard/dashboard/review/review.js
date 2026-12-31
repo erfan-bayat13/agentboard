@@ -132,9 +132,12 @@ async function runDiff(run, file, {project, run: load}) {
     + (found ? diff(found) : note('This run shows no change to the file.'));
 }
 
-async function codeDiff(entry, {code}) {
+async function codeDiff(entry, {code, diff: load}) {
   const data = await code(entry);
-  if (!data.run) return note('No run recorded a change to this file, so no diff is shown.');
+  if (!data.run) {
+    const file = await load(entry).catch(() => null);
+    return file ? note('Compared with your last commit.') + diff(file) : note('No run recorded a change to this file, so no diff is shown.');
+  }
   return note(since(data.run, data.run_finished)) + diff(data);
 }
 
@@ -143,8 +146,8 @@ const place = entry => `${entry.path} · ${what(entry)}`;
 
 const lost = {
   missing: data => data.version === 'missing' ? 'The file no longer exists here.' : 'The selected code is no longer in this file.',
-  unavailable: data => data.version == null ? 'This worktree can no longer be read.'
-    : 'The selected code cannot be shown. The file is unreadable or does not parse, or the text matches several places.'
+  unavailable: data => data.places ? `The selected text is now in ${data.places} places, so none of them is followed.` : data.version == null ? 'This worktree can no longer be read.'
+    : 'The selected code cannot be shown. The file is unreadable or does not parse.'
 };
 
 async function source(entry, {code}) {
@@ -172,7 +175,7 @@ function reason({review: {freshness}, selected_version: selected, version}) {
 function selected(entry, context, title, run) {
   const ref = 'target:' + entry.id;
   return `<section class="part"><h3>${title}</h3>
-    <p>${entry.status === 'ok' ? '' : mark(words(entry.status), 'amber')} ${reason(entry)} You selected this code as critical.</p>
+    <p>${entry.status === 'ok' ? '' : mark(entry.places ? 'ambiguous' : words(entry.status), 'amber')} ${reason(entry)} You selected this code as critical.${entry.places || ['moved', 'missing'].includes(entry.status) ? ' You can <a href="#code">select it again</a> on the Code page.' : ''}</p>
     <div class="sides"><div><h4>Current code</h4>${context.slot(() => source(entry, context))}</div>
     <div><h4>Changes to the file</h4>${context.slot(() => run?.value ? runDiff(run, entry, context) : codeDiff(entry, context))}</div></div>
     ${review(ref, entry, 'Review of the selected code', 'This covers the selected code only.')}</section>`;

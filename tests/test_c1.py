@@ -1,6 +1,7 @@
 """Checks without a model: code rules, measured tests, skill and usage adapters."""
 
 import contextlib
+import functools
 import io
 import json
 import subprocess
@@ -12,6 +13,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 from agentboard import analysis, demo, hook, proof, statusline, testrun
@@ -143,7 +145,7 @@ class TestRunTest(Repository):
 
 class HookTest(Repository):
     def call(self, tool, given, agent="claude-code", **more):
-        data = dict(cwd=str(self.root), session_id="s", tool_name=tool, tool_input=given, **more)
+        data = dict(cwd=str(self.root), session_id="s", tool_name=tool, tool_input=given) | more
         return hook.update(json.dumps(data), agent)
 
     def edit(self, path, **more):
@@ -160,6 +162,55 @@ class HookTest(Repository):
         self.assertEqual((use["skill"], use["basis"]), ("design", "observed"))
         self.assertEqual((use["late"], use["ready"]), (["a.py"], ["b.py"]))
         self.assertNotIn("SECRET", json.dumps(board.records()))
+
+    def test_changes_the_hook_cannot_see_have_no_order(self):
+        """The four cases of an edit tool or a shell, before or after the skill load."""
+        def shell():
+            subprocess.run("echo 'x = 9' > a.py", shell=True, cwd=self.root, check=True)
+            self.assertEqual(self.call("Bash", dict(command="echo 'x = 9' > a.py")), [])
+
+        def edit():
+            self.put("a.py", "x = 2\n")
+            self.edit("a.py")
+
+        def load():
+            self.call("Skill", dict(skill="design"), tool_use_id=str(len(board.records())))
+
+        board = Board(self.root)
+        cases = (
+            ((edit, load), [], ["a.py"], []), ((load, edit), ["a.py"], [], []),
+            ((shell, load), [], [], ["a.py"]), ((load, shell), [], [], ["a.py"]),
+        )  # fmt: skip
+        for number, (steps, ready, late, unseen) in enumerate(cases):
+            with self.subTest(number):
+                self.git("checkout", ".")
+                times = [f"2030-01-0{number + 1}T0{hour}:00:00+00:00" for hour in range(3)]
+                run = board.start("Task", at=times[0])
+                with mock.patch("agentboard.board.now", return_value=times[1]):
+                    data = dict(session_id=str(number))
+                    with mock.patch.object(self, "call", functools.partial(self.call, **data)):
+                        for step in steps:
+                            step()
+                board.finish(run, at=times[2])
+                use = project(board)["skill_log"][0]
+                self.assertEqual((use["run"], use["basis"]), (run, "observed"))
+                self.assertEqual((use["ready"], use["late"], use["unseen"]), (ready, late, unseen))
+                self.assertEqual(use["unknown"], [])
+
+    def test_a_later_run_records_its_own_edits(self):
+        board = Board(self.root)
+        first = board.start("One")
+        self.assertEqual(self.edit("a.py"), self.edit("a.py"))
+        board.finish(first)
+        board.start("Two")
+        self.edit("a.py")
+        self.assertEqual(len([r for r in board.records() if r["body"]["type"] == "edit"]), 2)
+
+    def test_without_one_run_other_changes_are_unknown(self):
+        board = Board(self.root)
+        self.put("a.py", "x = 3\n")
+        self.call("Skill", dict(skill="design"), tool_use_id="1")
+        self.assertIsNone(project(board)["skill_log"][0]["unseen"])
 
     def test_ways_to_read_a_skill(self):
         Board(self.root)
