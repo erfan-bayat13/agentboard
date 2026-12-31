@@ -1,6 +1,6 @@
 # Code and skills · T04 and T07
 
-State: ready for review
+State: done, merged into judge-fixes
 Updated: 2026-12-31 18:30 UTC
 Owner and session: Claude Code, subagent `code-and-skills`
 Branch or worktree: `worktree-agent-a4260ce00a0838253`

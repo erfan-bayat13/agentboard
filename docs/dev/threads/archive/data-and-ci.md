@@ -1,6 +1,6 @@
 # Local data controls, CI and two small gaps
 
-State: ready for review
+State: done, merged into judge-fixes
 Updated: 2026-12-31 19:40 UTC
 Owner and session: Claude Code, worker `data-and-ci`
 Branch or worktree: worktree-agent-a5d0b2ac9b5c94731

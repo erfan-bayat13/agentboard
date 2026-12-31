@@ -1,6 +1,6 @@
 # Refuse outdated and overlapping reviews (T02, T03)
 
-State: ready for review
+State: done, merged into judge-fixes
 Updated: 2026-12-31 19:30 UTC
 Owner and session: Claude Code, worker `reviews`
 Branch or worktree: `worktree-agent-a453defc451d916c7`

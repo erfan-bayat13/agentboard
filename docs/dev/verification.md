@@ -2,9 +2,9 @@
 
 Independent check on 2026-12-31 of commit `0fa6e47`, against the [acceptance checks](acceptance.md). Q1 did not build the product.
 
-**Result: 29 pass, 2 partly, 4 open, 0 fail.** Four of the passes, D4-29 to D4-32, cover the data only. Two problems found outside the list should be fixed before a release (Q1-1 and Q1-2).
+**Result after the recheck: 32 pass, 3 partly, 0 open, 0 fail.** The screen rows were repeated on 2026-12-31 on commit `855c961`, marked “recheck”. The first check gave 29, 2 and 4. D4-29 to D4-31 still cover the data only. Two problems found outside the list should be fixed before a release (Q1-1 and Q1-2).
 
-The user rejected the visual design during this check. Rows that judge the screen are therefore open until the redesign, and list only what was already seen. Results for data, storage, HTTP and the page logic in `board.js` do not depend on the look.
+The user rejected the visual design during the first check. The coordinator, who also built parts of the new design, repeated the screen rows. That is weaker evidence than a new reader.
 
 **How to read "checked by".** CLI is the real `agentboard` process. HTTP is the real `serve` or `demo` process on a free loopback port. Chrome is a real headless Chrome with a temporary profile, real mouse and key input, and all other hosts blocked. Store means the Python API with a chosen clock. Everything ran in temporary directories. The browser and data checks used a frozen copy of the commit, because the redesign had begun in the checkout.
 
@@ -12,11 +12,11 @@ The user rejected the visual design during this check. Rows that judge the scree
 
 | ID | Result | Evidence | Checked by |
 | --- | --- | --- | --- |
-| D4-01 | open, redesign | Data correct: 1/3, 1/3, 2/4, 3/4, total 7/14. Workstreams came first in the old page | HTTP, Chrome |
-| D4-02 | open, redesign | Data correct: `bench-throughput` → `kernel-match` → `attention-kernel`, waiting, in two workstreams. Needs a reader | HTTP |
+| D4-01 | pass | Workstreams first, then checks and Needs you. Dots show 1/3, 1/3, 2/4, 3/4 | Chrome, recheck |
+| D4-02 | partly | The heading says Benchmarking is blocked, an arrow leads to the kernel, and card 1 shows the chain and the 32 or 64 question. A new reader has not tried it | Chrome, recheck |
 | D4-03 | pass | `exp-07` ended 06:45, received 06:50, code version unknown. Last updates `ov-42`, `ov-38`, `ov-40`. Briefing by lead 07:08 | HTTP |
-| D4-04 | partly | Three entries, link to the run marked inferred, `about` empty, REQ-01@1 kept. Whether a reader can follow it waits for the redesign | HTTP |
-| D4-05 | partly | `/code` returns all of `train` from `def` to `return model`, with the SGD to AdamW diff. Placement on screen waits for the redesign | HTTP |
+| D4-04 | partly | The conflict opens with “Keep SGD” @1, its date, the reporter, the judged decision, the run marked inferred and the diff. A new reader has not tried it | Chrome, recheck |
+| D4-05 | pass | The panel shows lines 4 to 11, all of `train` to `return model`, beside the SGD to AdamW diff and before the review form | Chrome, recheck |
 | D4-06 | pass | One review with note and version after a restart, REQ-01@1 and source unchanged | HTTP, store |
 | D4-07 | pass | First proposal gives @2, second 409 and stays open, `ov-42` still cites @1 and is marked not current. The CLI refuses to accept | CLI, HTTP |
 | D4-08 | pass | T3 stale/stale, T4 stale/current, T3 → T2 current/current, note kept, finished run still at T2 | HTTP |
@@ -36,14 +36,14 @@ The user rejected the visual design during this check. Rows that judge the scree
 | D4-22 | pass | Wheel installed outside the checkout holds every asset and both fixtures. Demo shows 14,560 and AdamW. Every page worked with outside network blocked by the operating system, and Chrome asked only 127.0.0.1 | wheel, Chrome |
 | D4-23 | pass | Listens on 127.0.0.1 only. Wrong Host, Origin or token gives 403 on all four write routes with no change. Unlisted files 404 | HTTP |
 | D4-24 | pass | The text returns literally in the run review, overview, thread, item and requirement pages and in the note field. No extra element or request | Chrome |
-| D4-25 | open, redesign | Not judged | none |
-| D4-26 | open, redesign | Old page: Tab follows page order, Enter opens, Back restores the row, Refresh keeps focus, arrows and Space change the answer, save works by keyboard. Status is a polite live region, errors are alerts. Needs a person with a screen reader | Chrome |
+| D4-25 | pass | At 360 px no page of either demo scrolls sideways. A few text links are 16 to 19 px high | Chrome, recheck |
+| D4-26 | partly | With keys only: visible focus on each of 21 stops in reading order, Enter opens, Escape returns to the same control, Refresh keeps focus, arrows choose, a note is saved and “Review saved” is a live status. Not tried with a screen reader | Chrome, recheck |
 | D4-27 | pass | Content and focus stay while loading. HTTP 500 shows "Not updated since" and Retry. Recovery clears it, visit unchanged | Chrome |
 | D4-28 | pass | null, then 0. Skill and test stay reported, loads, outcome and coverage unknown | CLI, HTTP |
 | D4-29 | pass (data) | `after` from `ov-32` and `ov-34`, unknown without a time, loads unknown | CLI, store |
 | D4-30 | pass (data) | Smoke test without behavior, kernel failure with its behavior, coverage unknown. The screen is not judged | CLI |
 | D4-31 | pass (data) | Assertion change flagged in both cases, "after failure" only in the first | CLI |
-| D4-32 | pass (data) | 35,860 and every group correct. `/project` had no total since the visit, see Q1-7 | CLI |
+| D4-32 | pass | 35,860 and every group correct. `usage.since_visit` gives 31,580 | CLI, tests |
 | D4-33 | pass | Store written by the prototype at `5d6fe76`: same files, IDs, times and review, no new changes, old file's checksum unchanged | CLI, HTTP |
 | D4-34 | pass | One warning naming gpu, nothing partly copied, main usable, checksum unchanged | CLI, HTTP |
 | D4-35 | pass | Quiet at T1, alert after the edit, survives marking seen and a review of `ov-26`, cleared by reviewing the target | CLI, HTTP |
@@ -100,7 +100,7 @@ Open `/run`, restart the server, type a note and save. The message advises a ref
 
 Open the same item in two tabs. Accept in one, dismiss in the other. The second save wins without a notice, because the evidence version is the same. Both reviews stay in the store. The contract does not cover this case. Tests: `test_two_tabs` and its variants in `tests/integration/test_reviews.py`.
 
-### Q1-7 · Low · Small gaps · do not block
+### Q1-7 · Low · Small gaps · fixed 2026-12-31
 
 - D4-32 expects 31,580 tokens since the visit. `/project` in this commit gives no such value and no amount per event. The contract does not ask for it. Uncommitted work already adds amounts to events.
 - The run page of `demo --case solo` is headed "Demo / training-lab" instead of `my-tool` (`run.js`).
@@ -119,9 +119,10 @@ Open the same item in two tabs. Accept in one, dismiss in the other. The second 
 
 ## Still needs a person
 
-- D4-01, 02, 04, 05 and 25 on the redesigned screens, with a reader who does not know the project.
+- D4-02 and D4-04 with a reader who does not know the project.
 - D4-26 with a real screen reader.
-- The evidence panel for D4-29 to D4-32.
+- The Tests, Skills and Usage pages for D4-29 to D4-31.
+- Codex, and a real ML or CUDA project.
 
 ## Regression tests
 

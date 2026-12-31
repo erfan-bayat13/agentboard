@@ -1,6 +1,6 @@
 # Say what was checked, and compare runs with the user's rules (T17, T16)
 
-State: ready for review
+State: done, merged into judge-fixes
 Updated: 2026-12-31 19:45 UTC
 Owner and session: Claude Code, worker `rules-and-wording`
 Branch or worktree: `worktree-agent-a5d818130f176f665`

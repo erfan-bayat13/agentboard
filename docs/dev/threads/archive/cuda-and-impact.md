@@ -1,6 +1,6 @@
 # CUDA and impact · T14 and T15
 
-State: ready for review
+State: done, merged into judge-fixes
 Updated: 2026-12-31 20:00 UTC
 Owner and session: Claude Code, subagent `cuda-and-impact`
 Branch or worktree: `worktree-agent-a02786c88f27e4ef5`, based on `67f0e9b`
@@ -21,7 +21,7 @@ Editing: `cfamily.py`, `impact.py`, `pages/impact.js`, `test_cfamily.py`, `test_
 
 ## T15
 
-- `GET /impact?run=<id>` and "What this change touches" on the Code page. See Impact in the [contract](../contract.md#impact).
+- `GET /impact?run=<id>` and "What this change touches" on the Code page. See Impact in the [contract](../../contract.md#impact).
 - Members of classes and namespaces are not followed by name in C++, and names defined in several files are listed as unknown.
 - 2,004 synthetic files, 2.6 MB: 1.3 s when 1,982 files depend on the change, 0.2 s for a module with 6 importers. `/project` took 0.13 s, so the map has its own route.
 

@@ -1,6 +1,6 @@
 # Requirements: cited versions and creation (T01, T05)
 
-State: ready for review
+State: done, merged into judge-fixes
 Updated: 2026-12-31 18:23 UTC
 Owner and session: Claude Code subagent, requirements
 Branch or worktree: worktree-agent-aedc7fac8e039cca2

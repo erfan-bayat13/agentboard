@@ -28,7 +28,7 @@ Setup shows every change and asks before it writes. `agentboard setup --undo` re
 
 ## What works today
 
-The dashboard compares working files against a run's start snapshot. It shows diffs, changed Python functions, scope warnings and reports from one or more agents. A coordinator can flag a conflict with the original task. AgentBoard does not infer general requirement violations from code. Tokens, skills and tests depend on reports. Use Refresh to update an active run.
+The dashboard compares working files against a run's start snapshot. It shows diffs, changed functions in Python, C, C++ and CUDA, what else may be affected, scope warnings and reports from one or more agents. A coordinator can flag a conflict with the original task. AgentBoard does not infer general requirement violations from code. Tokens, skills and tests depend on reports. Use Refresh to update an active run.
 
 For each task the board shows how far it is checked: what changed, what was tested and what you decided. A check does not mean that the code is right. A passing test says what it is known to reach, which needs a coverage report (`agentboard test --coverage`).
 
