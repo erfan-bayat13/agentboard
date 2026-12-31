@@ -104,7 +104,8 @@ def changed(proof, scope, findings):
     if not (files := proof["files"]):
         return step("changed", "missing", "No file changed", basis="observed", ref=ref)
     outside = [item for item in scope if standing(item) not in SETTLED]
-    notes = [f"+{sum(f['added'] or 0 for f in files)} −{sum(f['removed'] or 0 for f in files)}"]
+    known = any(f["added"] is not None for f in files)
+    notes = ["Line counts unknown"] if not known else [f"+{sum(f['added'] or 0 for f in files)} −{sum(f['removed'] or 0 for f in files)}"]
     if outside:
         notes = [f"{len(outside)} outside the agreed scope"]
         ref = "item:" + outside[0]["id"]
@@ -151,6 +152,8 @@ def tested(tests, proof, findings):
             notes.append(f"{count(missed, 'changed line')} not reached")
     if findings:
         notes.append(f"{count(len(findings), 'thing')} worth a look in the tests")
+    if proof.get("cleaned") and any("test" in file["tags"] for file in proof["files"]):
+        notes.append("Source text removed, so test changes are unknown")
     return result("weak" if notes else "proven", ", ".join(notes) or "Measured on this code")
 
 

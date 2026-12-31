@@ -19,7 +19,7 @@ function row(file, most, project) {
 }
 
 const diff = file => file?.diff ? `<pre tabindex="0" role="region" aria-label="Changed lines">${file.diff.split('\n').slice(2).map(line =>
-  `<span class="${{'+': 'plus', '-': 'minus', '@': 'hunk'}[line[0]] ?? ''}">${escape(line) || ' '}</span>`).join('')}</pre>` : '<p class="fine">There is no text to compare. The file is binary, too large, or only its mode changed.</p>';
+  `<span class="${{'+': 'plus', '-': 'minus', '@': 'hunk'}[line[0]] ?? ''}">${escape(line) || ' '}</span>`).join('')}</pre>` : `<p class="fine">${escape(file?.note ?? 'There is no text to compare. The file is binary, too large, or only its mode changed.')}</p>`;
 
 // Code can be watched in the worktree this page serves.
 function offer(file, project) {
@@ -54,8 +54,10 @@ export function render(root, project, actions) {
     groups.set(name, [...groups.get(name) ?? [], file]);
   }
   const sum = name => files.reduce((total, file) => total + (file[name] ?? 0), 0);
-  root.innerHTML = `<div class="wide"><div class="title"><h2>Code</h2><p>${files.length ? `${count(files.length, 'file')} changed, ${number(sum('added'))} lines added and ${number(sum('removed'))} removed. ${
-      commit && !project.runs.length ? 'Compared with your last commit.' : 'Each file is compared with the start of the last run that changed it.'}` : 'Nothing has changed.'}</p></div>
+  const uncounted = files.filter(file => file.added == null).length;
+  const hidden = project.code.left_out.map(entry => `${count(entry.files, 'file')} left out by .agentboardignore${project.code.left_out.length > 1 ? ` in worktree ${entry.worktree}` : ''}`).join(', ');
+  root.innerHTML = `<div class="wide"><div class="title"><h2>Code</h2><p>${files.length ? `${count(files.length, 'file')} changed, ${count(sum('added'), 'line')} added and ${number(sum('removed'))} removed${uncounted ? `, not counting ${count(uncounted, 'file')} without a preview` : ''}. ${
+      commit && !project.runs.length ? 'Compared with your last commit.' : 'Each file is compared with the start of the last run that changed it.'}` : hidden ? 'Nothing else has changed.' : 'Nothing has changed.'}${hidden ? ` ${escape(hidden)}. Changes there are not shown.` : ''}</p></div>
     <section><h3>Worth a look</h3>${findings(project, false, files.length ? 'The rules found nothing to point out. They check Python structure, dependencies and silenced checkers, not whether the code is right.' : 'No changes to check.')}
       ${project.items.some(item => item.kind === 'finding' && !item.about_tests) ? '<p class="fine">Found by fixed rules, without a language model. Each one may be on purpose.</p>' : ''}</section>
     ${watch.section(root, project, actions)}

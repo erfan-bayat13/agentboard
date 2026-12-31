@@ -85,7 +85,7 @@ def compose(board, view, now=None):
             dict(
                 id=run["id"], task=run["task"], started=run["started"],
                 finished=evidence[run["id"]]["finished"],
-                thread=run["thread"], worktree=run["worktree"],
+                thread=run["thread"], worktree=run["worktree"], text_removed=run["cleaned"],
             )
             for run in runs
         ],
@@ -104,9 +104,13 @@ def compose(board, view, now=None):
             suite=verification.suite(trees, board.worktree),
             changes=verification.test_changes(view.compared),
         ),
-        code=dict(files=watchlist.changed_files(view.compared), since_commit=bool(view.commit)),
+        code=dict(files=watchlist.changed_files(view.compared), since_commit=bool(view.commit),
+                  left_out=left_out(trees, evidence)),
         tokens=telemetry.tokens(records, runs, state),
-        usage=telemetry.spending(records, runs, state, now),
+        usage=dict(
+            telemetry.spending(records, runs, state, now),
+            since_visit=telemetry.since_visit(records, runs, state, visit),
+        ),
         events={},
         warnings=board.warnings(),
         states=REVIEW_STATES,
@@ -117,6 +121,17 @@ def compose(board, view, now=None):
         wanted |= new
         response["events"] = briefing.events(records, runs, state, wanted)
     return response
+
+
+def left_out(trees, evidence):
+    """Existing files the user's ignore file hides, per worktree. An open run also
+    hides those its start snapshot left out."""
+    result = []
+    for name, tree in trees.items():
+        extra = [e["unhidden"] for e in evidence.values() if e["worktree"] == name and not e["finished"]]
+        if total := tree.left_out + max(extra, default=0):
+            result.append(dict(worktree=name, files=total))
+    return result
 
 
 def references(value):

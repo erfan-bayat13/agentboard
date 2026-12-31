@@ -79,7 +79,7 @@ function figure(entry, {project, slot, actions}) {
       : (await actions.run(entry.item.run.value)).files.find(other => other.path === (target?.path ?? file.path));
     // Without a run, work is compared with the last commit.
     if (target && !found?.run && !found?.diff) found = await actions.diff(target.worktree, target.path).catch(() => null);
-    return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : '<p class="fine">No diff is available for this file.</p>';
+    return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : `<p class="fine">${escape(found?.note ?? 'No diff is available for this file.')}</p>`;
   });
   return '';
 }

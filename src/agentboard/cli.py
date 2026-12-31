@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import connect, hook, statusline, testrun
+from . import clean, connect, hook, statusline, testrun
 from .board import Board
 from .demo import demo, overnight, showcase, solo
 from .history import COMMON, FIELDS, HUMAN, MACHINE
@@ -69,6 +69,12 @@ def event_body(a):
     return dict(fields, **options, v=2, type=a.type, source="reported", agent=a.agent)
 
 
+def tell_left_out(board):
+    if n := board.left_out:
+        print(f"{n} {'file is' if n == 1 else 'files are'} left out by .agentboardignore. "
+              "Changes there are not recorded.", file=sys.stderr)  # fmt: skip
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-C", default=".", help="Git project directory")
@@ -127,6 +133,12 @@ def run():
     test.add_argument("--junit", help="JUnit XML your command writes, for counts")
     test.add_argument("--coverage", help="coverage.py JSON or Cobertura XML your command writes")
     test.add_argument("test_command", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    cleaner = commands.add_parser(
+        "clean", help="show what the store holds, and remove old source text with --yes"
+    )
+    cleaner.add_argument("--older-than", type=int, default=30, metavar="DAYS", help="finished runs only, 30 by default")
+    cleaner.add_argument("--secrets", action="store_true", help="also remove secret-like files from every run")
+    cleaner.add_argument("--yes", action="store_true", help="remove the text instead of only listing it")
     commands.add_parser("project", help="print the project state as JSON")
     for name in ("serve", "demo"):
         commands.add_parser(name).add_argument("--port", type=int, default=8765)
@@ -157,6 +169,7 @@ def run():
         print("Warning:", warning, file=sys.stderr)
     if a.command == "start":
         print(board.start(a.task, a.scope, a.skill, a.thread))
+        tell_left_out(board)
     elif a.command == "report":
         print(board.report(a.run, a.kind, a.agent, a.summary, a.file, a.tokens, a.id))
     elif a.command == "event":
@@ -174,6 +187,9 @@ def run():
         ))  # fmt: skip
     elif a.command == "finish":
         board.finish(a.run)
+        tell_left_out(board)
+    elif a.command == "clean":
+        sys.exit(clean.run(board, a.older_than, a.secrets, a.yes))
     elif a.command == "show":
         print(json.dumps(board.read(a.run), indent=2))
     elif a.command == "project":

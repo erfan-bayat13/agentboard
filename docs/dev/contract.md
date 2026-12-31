@@ -193,6 +193,14 @@ A target is reviewed like an item, with `target` and `worktree` in place of `ite
 
 The response contains no source text or diffs. That keeps it small and limits how far secrets in snapshots can travel.
 
+### What is not stored
+
+- **Secret-like files.** The name decides, see `privacy.py`. A snapshot holds their path, mode and a hash, never their text. The hash starts with `keyed:` and is an HMAC of the plain SHA-256 with a random key kept in the store, because the plain hash of a short secret can be guessed from a response. Trees and `observed` hashes from older versions are converted when read, and IDs or versions derived from them in finished runs are mapped, so comparisons and reviews still fit.
+- **`.agentboardignore`** leaves files out of snapshots. The ignore file itself is always in the snapshot, with its text. A run is compared without the files that either side leaves out, so adding or removing a pattern shows nothing as deleted or new. A cited or selected file that is left out is `unknown` or `unavailable`, not missing.
+- **`code.left_out[]`** has `worktree` and `files`, the number of existing files left out there. `/data` has the same number for its run as `left_out`, as counted when the run finished, or `null` if the worktree is gone.
+- **`note`** on a changed file says why it has no diff: a secret-like name, or source text removed by `agentboard clean`. It is `null` otherwise. `/code` also has `hidden`, the reason why the selected file has no text.
+- **`text_removed`** on a run in `/project`, and at the top of `/data`, is when `agentboard clean` removed its source text, or `null`. Hashes stay, so versions and reviews stay valid. If such a run changed tests, its `tested` step is at most `weak`, because weakened tests can no longer be found.
+
 ### Existing data mapping
 
 | Existing | Project response |
@@ -302,7 +310,7 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 
 **Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
 
-**Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here.
+**Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here. `since_visit` sums the token reports received after the last visit. Without a visit or a new report it is unknown.
 
 **Tests reported by agents.** `coverage` stays unknown without a measurement. A pass without `behaviors` is shown as "not linked to a behavior". The board shows what a test checks and never calls it weak.
 
@@ -371,8 +379,8 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"id":"gpu-12h","title":"12-hour training run","state":"succeeded","thread":"stabilize","launched_from":"run:a1b2c3d4e5f6","started_at":"2026-12-30T20:00:00Z","ended_at":"2026-12-31T08:00:00Z","expected_end":"2026-12-31T08:30:00Z","result":"Loss 0.31","code_version":{"value":null,"basis":"unknown","sources":[]},"updated_at":"2026-12-31T08:05:00Z","overdue":false,"out_of_order":false,"basis":"reported","sources":["event:e11","event:e16"]}
  ],
  "runs":[
-  {"id":"0f1e2d3c4b5a","task":"Write the FFT kernel","started":"2026-12-30T21:00:00Z","finished":null,"thread":"cuda-fft","worktree":"fft"},
-  {"id":"a1b2c3d4e5f6","task":"Fix training instability while keeping SGD","started":"2026-12-30T19:30:00Z","finished":"2026-12-30T20:05:00Z","thread":"stabilize","worktree":"main"}
+  {"id":"0f1e2d3c4b5a","task":"Write the FFT kernel","started":"2026-12-30T21:00:00Z","finished":null,"thread":"cuda-fft","worktree":"fft","text_removed":null},
+  {"id":"a1b2c3d4e5f6","task":"Fix training instability while keeping SGD","started":"2026-12-30T19:30:00Z","finished":"2026-12-30T20:05:00Z","thread":"stabilize","worktree":"main","text_removed":null}
  ],
  "requirements":[
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
@@ -414,9 +422,9 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  "available_skills":[],
  "tests":{"reports":[],"changed_files":[],"coverage":{"value":null,"basis":"unknown","sources":[]},"measured":[],"suite":{"worktree":"main","files":[]},"changes":[]},
  "code":{"files":[
-  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":null,"tags":[],"worktree":"fft","run":"0f1e2d3c4b5a"},
-  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"tags":[],"worktree":"main","run":"a1b2c3d4e5f6"}
- ],"since_commit":false},
+  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":null,"tags":[],"note":null,"worktree":"fft","run":"0f1e2d3c4b5a"},
+  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"tags":[],"note":null,"worktree":"main","run":"a1b2c3d4e5f6"}
+ ],"since_commit":false,"left_out":[]},
  "tokens":{
   "total":{"value":8160,"basis":"reported","sources":["event:e10"]},
   "by_agent":[{"key":"worker-b","value":8160}],
@@ -426,7 +434,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  "usage":{
   "cost_usd":{"value":null,"basis":"unknown","sources":[]},"kinds":[],"by_model":[{"key":null,"value":8160}],
   "reports":[{"at":"2026-12-30T19:45:00Z","agent":"worker-b","model":null,"thread":"stabilize","phase":"implementation","tokens":8160}],
-  "sessions":[],"limits":[]
+  "sessions":[],"limits":[],"since_visit":{"value":8160,"basis":"reported","sources":["event:e10"]}
  },
  "events":{
   "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},

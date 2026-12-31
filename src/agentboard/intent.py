@@ -8,7 +8,7 @@ import json
 from itertools import count
 
 from .history import Conflict, answers, claim, moment, review_status, shown_at, thread_of
-from .repository import UNREADABLE
+from .privacy import UNREADABLE, left_out
 
 
 def requirements(records):
@@ -160,9 +160,9 @@ def open_questions(records):
 
 
 def measurable(record, path, trees):
-    """False if the worktree is gone, or the file is unreadable or unknown to Git."""
+    """False if the worktree is gone, or the file is unreadable, left out or unknown to Git."""
     tree = trees.get(record["worktree"])
-    if tree is None or tree.get(path, {}).get("hash") == UNREADABLE:
+    if tree is None or tree.get(path, {}).get("hash") == UNREADABLE or left_out(tree, path):
         return False
     return path in tree or path in record["observed"]
 
@@ -175,7 +175,7 @@ def cited_files(record, trees):
         live = (tree or {}).get(path, {}).get("hash")
         if live == UNREADABLE:
             live, status = None, "unknown"
-        elif tree is None or path not in observed:
+        elif tree is None or path not in observed or left_out(tree, path):
             status = "unknown"
         elif live is None:
             status = "missing"

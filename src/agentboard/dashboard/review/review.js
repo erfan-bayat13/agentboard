@@ -111,7 +111,7 @@ function review(ref, entry, title, hint = '') {
 const block = (label, lines) => `<pre tabindex="0" role="region" aria-label="${escape(label)}">${lines}</pre>`;
 
 function diff(file) {
-  if (file.diff == null) return note('No preview of this change. The file is binary, a link or too large.');
+  if (file.diff == null) return note(file.note ? escape(file.note) : 'No preview of this change. The file is binary, a link or too large.');
   if (!file.diff) return note('No text difference. The file mode or line endings may have changed.');
   return block('Diff of ' + file.path, file.diff.split('\n').map((line, index) =>
     `<span class="${index < 2 ? '' : {'+': 'plus', '-': 'minus', '@': 'hunk'}[line[0]] || ''}">${escape(line)}</span>`).join(''));
@@ -155,7 +155,7 @@ async function source(entry, {code}) {
   const changed = data.version === entry.version ? ''
     : '<p class="notice">This code changed while the page was loading. Use Refresh before you review it.</p>';
   if (lost[data.status] || data.text == null)
-    return changed + `<p class="empty">${(lost[data.status] ?? lost.unavailable)(data)} It was selected as ${escape(place(entry))}.</p>`;
+    return changed + (data.hidden ? note(escape(data.hidden)) : '') + `<p class="empty">${(lost[data.status] ?? lost.unavailable)(data)} It was selected as ${escape(place(entry))}.</p>`;
   const lines = data.text.split(/\r\n|\r|\n/);
   if (!lines.at(-1)) lines.pop();
   const {start, end} = entry.selector;

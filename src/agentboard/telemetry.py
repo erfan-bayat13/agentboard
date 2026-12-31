@@ -5,6 +5,7 @@ See docs/dev/contract.md, "Skills, tests and tokens".
 """
 
 from .history import claim, moment, shown_at, thread_of
+from .privacy import left_out
 
 
 def usage(records, runs, state):
@@ -40,6 +41,12 @@ def tokens(records, runs, state):
     return dict(
         total=add_up(reports), by_agent=group(1), by_thread=group(2), by_phase=group(3)
     )
+
+
+def since_visit(records, runs, state, visit):
+    """Tokens reported since the last visit. Unknown without a visit or a report."""
+    new = [r for r in records if visit and r["seq"] > visit["through_seq"] and not r["imported"]]
+    return add_up(list(usage(new, runs, state)))
 
 
 def thread_tokens(records, runs, state):
@@ -189,7 +196,8 @@ def timing(record, path, records, run):
         return unknown
     if change:
         return claim("before", "inferred", [skill, "event:" + change["id"]])
-    if run.get("current") is not None and digest(run["current"]) != start:
+    current = run.get("current")
+    if current is not None and not left_out(current, path) and digest(current) != start:
         return claim("before", "inferred", [skill])
     return unknown
 

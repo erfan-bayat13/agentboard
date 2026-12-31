@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 from . import intent, overview, watchlist
 from .board import encode
 from .history import Conflict, answers, check_seen, hashes
-from .repository import snapshot
+from .privacy import secret
 
 HERE = Path(__file__).resolve().parent / "dashboard"
 ASSETS = {
@@ -82,7 +82,7 @@ class Api:
     def files(self):
         """Paths of the readable text files Git can see in the served worktree."""
         root = self.board.root_of(self.board.worktree)
-        tree = snapshot(root) if root else {}
+        tree = self.board.snapshot(root) if root else {}
         paths = [path for path, entry in tree.items() if "text" in entry]
         return dict(worktree=self.board.worktree, paths=paths)
 
@@ -99,9 +99,11 @@ class Api:
 
     def visible(self, path):
         root = self.board.root_of(self.board.worktree)
-        entry = snapshot(root, {path}).get(path) if root else None
+        entry = self.board.snapshot(root, {path}).get(path) if root else None
         if entry is None:
             raise ValueError("Choose a file in this worktree that Git can see")
+        if secret(path):
+            raise ValueError("This file looks like a secret, so its text is never read here")
         return entry
 
     def post(self, route, data):
