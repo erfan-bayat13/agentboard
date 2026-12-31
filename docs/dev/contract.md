@@ -169,7 +169,14 @@ There is no "on track" value (AB-015), because the absence of reported problems 
 
 Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `needs_you`, `basis` and `sources`. `selected_version` is the version recorded when the user selected the code.
 
-Every change to selected code needs you, including code never reviewed (AB-010). `needs_you` is therefore true when `version` differs from the last reviewed version, or from `selected_version` if there is no review. It is also true when the target is `missing` or `unavailable`, because a change cannot be ruled out. Unchanged code does not need you. The UI merges `items` and `targets` with `needs_you: true` into one list. Targets have no workstream, so they do not affect workstream state.
+Every change to selected code needs you, including code never reviewed (AB-010). `needs_you` is therefore true when `version` differs from the last reviewed version, or from `selected_version` if there is no review. Unchanged code does not need you.
+
+- **Deleted or unreadable code** needs you once. Its `version` starts with `missing` or `unavailable`, so it can be reviewed like any other change, and the next change alerts again.
+- **Line ranges** are found again after they move, using the text last accepted in that worktree or else the selected text. If the text matches several places the target is `unavailable`.
+- **Worktrees.** A target is listed where it was selected, and in other worktrees when it needs you there. A worktree that never had the file raises no alert. If the worktree where it was selected was removed, the target is followed in `main`.
+- **Approval by content.** Accepting a version covers identical text in every worktree. A revision request does not carry over.
+
+The UI merges `items` and `targets` with `needs_you: true` into one list. Targets have no workstream, so they do not affect workstream state.
 
 A target is reviewed like an item, with `target` and `worktree` in place of `item`.
 

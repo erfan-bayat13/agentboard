@@ -309,7 +309,7 @@ class Board:
         return {name: snapshot(root) for name, root in roots.items() if root}
 
     def evidence(self, trees):
-        """Compare each run with its baseline. Unavailable runs have None for current."""
+        """Compare each run with its baseline, oldest first. Unavailable runs have None for current."""
         with self.connect() as db:
             rows = db.execute(
                 """SELECT runs.*, (SELECT json_extract(body,'$.snapshot') FROM records
@@ -317,7 +317,7 @@ class Board:
                 ORDER BY seq LIMIT 1) AS final,
                 (SELECT time FROM records WHERE run=runs.id
                 AND json_extract(body,'$.type')='finish' ORDER BY seq LIMIT 1) AS finished
-                FROM runs"""
+                FROM runs ORDER BY datetime(started), rowid"""
             ).fetchall()
         result = {}
         for row in rows:
@@ -329,6 +329,7 @@ class Board:
             result[row["id"]] = dict(
                 baseline=before, current=after, files=files, items=items,
                 finished=row["finished"], skills=json.loads(row["skills"]),
+                worktree=row["worktree"],
             )  # fmt: skip
         return result
 

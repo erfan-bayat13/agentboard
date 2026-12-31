@@ -20,6 +20,8 @@ Editing: STATUS.md, docs/dev/. The user is closing the other sessions and contin
 - I1: demo cases take the project name from their folder, so use `<temp>/training-lab` and `<temp>/my-tool`.
 - U4: a skill use can have `path: null`.
 - I2: call `intent.check_decision` before storing a decision. `briefing.events` takes plain IDs. Pass `evidence` and `runs` to `briefing.changes`.
+- I2: for `POST /watch`, call `watchlist.select(entry, selector, path)` and refuse anything but `ok`. For lines, store the returned version as the selector's `hash` too.
+- U3: `code` returns `run_finished`. If set, label the diff as frozen.
 - U2: a removed worktree appears in `changes.files` with `path: null`. Show open requirement proposals beside "Needs you", because only the user can accept them.
 - U3: open proposals have an `outdated` flag. An outdated one can be rejected but not accepted.
 

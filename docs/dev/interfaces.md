@@ -10,7 +10,7 @@ Working agreement for the parallel build · 2026-12-31. The [contract](contract.
 | `runs` | `board.runs()` | Newest first: `id`, `task`, `started`, `thread`, `worktree` |
 | `state` | `history.fold(records, runs)` | `workstream`, `milestone`, `thread`, `experiment`, each `{id: entity}`. Entities have their contract fields plus `sources`, `set_by` and `set_at` per field, `updated_at` and `out_of_order`. Threads also have `contributors`, `last_update` and the resolved `waiting_on` |
 | `trees` | `board.trees()` | `{worktree: {path: {"hash", "mode", "text"?}}}`, live files. A removed worktree is absent |
-| `evidence` | `board.evidence(trees)` | `{run_id: {"baseline", "current", "files", "items", "finished", "skills"}}`. `files` and `items` come from `repository.changes`. `current` is `None` if unknown |
+| `evidence` | `board.evidence(trees)` | `{run_id: {"baseline", "current", "files", "items", "finished", "skills", "worktree"}}`, oldest first. `files` and `items` come from `repository.changes`. `current` is `None` if unknown |
 | `visit` | `board.last_visit()` | `None` or `{"at", "through_seq", "trees": {worktree: {path: hash}}}` |
 
 Helpers in `history.py`: `claim(value, basis, sources)` for wrapped values, `shown_at(record)`, `moment(text)`, `thread_of(body, run_threads, experiments)`, `review_status(version, records, item=… or target=…, worktree=…)`, `hashes(trees)`, `tree_digest(hashes)`, `Conflict` for HTTP 409, and `validate(body)`.
@@ -21,9 +21,9 @@ Event references are written `event:<id>`. Functions never read files, the clock
 
 | Task | File | Functions |
 | --- | --- | --- |
-| B2 | `briefing.py` | `coordinator(records)` · `workstreams(state, items)` · `milestones(state)` · `threads(state, thread_tokens)` · `experiments(state, now)` · `changes(records, visit, trees)` · `events(records, runs, state, wanted)`, where `wanted` is a set of event IDs to include besides those of open threads |
+| B2 | `briefing.py` | `coordinator(records)` · `workstreams(state, items)` · `milestones(state)` · `threads(state, thread_tokens)` · `experiments(state, now)` · `changes(records, visit, trees, evidence, runs)` · `events(records, runs, state, wanted)`, where `wanted` is a set of event IDs to include besides those of open threads |
 | B3 | `intent.py` | `requirements(records)` · `items(records, runs, state, evidence, trees)` for assessments, decisions and questions · `check_decision(records, proposal, state)`, raising `Conflict` or `ValueError` |
-| B4 | `watchlist.py` | `select(entry, selector)` returning `{"status", "text", "start", "end", "version"}` for one tree entry or `None` · `targets(records, trees)` · `scope_items(records, runs, evidence)` · `gap_items(records, runs, evidence)` · `code(records, trees, evidence, target, worktree)` |
+| B4 | `watchlist.py` | `select(entry, selector, path=None)` returning `{"status", "text", "start", "end", "version"}` for one tree entry or `None` · `targets(records, trees, evidence)` · `scope_items(records, runs, evidence)` · `gap_items(records, runs, evidence)` · `code(records, trees, evidence, target, worktree)` |
 | B5 | `telemetry.py` | `tokens(records, runs, state)` · `thread_tokens(records, runs, state)` returning `{thread_id: claim}` · `skills(records, runs, state, evidence)` |
 | B6 | `verification.py` | `tests(records, runs, evidence)` |
 | F1 | `demo.py`, `fixtures/` | `demo(path)` unchanged · `overnight(path, through=44)` · `solo(path)`, each returning a `Board` |
