@@ -12,6 +12,18 @@ uv run agentboard demo
 
 Open the loopback URL printed in your terminal. The demo creates a temporary Git repository with several agents, their decisions, measured tests, skills and usage. Stop it with Ctrl+C. The demo and its reviews are temporary. You can also use `python3 main.py demo` without uv.
 
+## Use it in your project
+
+Install it from this checkout, then connect a project once.
+
+```sh
+uv tool install .
+cd /path/to/your/project
+agentboard setup
+```
+
+Setup shows every change and asks before it writes. `agentboard setup --undo` removes it again. Later, open the board with `agentboard serve`.
+
 [Try the CLI with an existing repository](examples/terminal.md).
 
 ## What works today

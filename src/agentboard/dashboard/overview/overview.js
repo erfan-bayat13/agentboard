@@ -171,7 +171,7 @@ function proof({proof: tasks}) {
   const legend = {proven: 'measured, or decided by you', weak: 'claimed, partial or out of date', broken: 'contradicted', missing: 'nothing known'};
   return `<h2>How far each task is proven</h2>
     <p class="fine">${tasks.length === 1 ? `${tasks[0].run ? 'This task' : 'Your work since the last commit'} is ${whole ? '' : 'not '}proven all the way.` : whole ? `${whole} of ${tasks.length} tasks are proven all the way.` : `None of the ${tasks.length} tasks is proven all the way.`} The dark line ends where the proof does.${
-      tasks.some(task => !task.run) ? ' Run <code>agentboard init</code> for instructions that let your agent report tasks and decisions.' : ''}</p>
+      tasks.some(task => !task.run) ? ' Run <code>agentboard setup</code> so your agent reports tasks and decisions.' : ''}</p>
     <ul class="proof">${recent.map(proofRow).join('')}</ul>
     ${older.length ? `<details class="log" data-more="proof"><summary>${count(older.length, 'older task')}</summary><ul class="proof">${older.map(proofRow).join('')}</ul></details>` : ''}
     <ul class="proof-key">${key.map(name => `<li class="${name}"><svg viewBox="-10 -10 20 20" width="16" height="16" aria-hidden="true">${marks[name]}</svg>${legend[name]}</li>`).join('')}</ul>`;

@@ -102,7 +102,7 @@ You can still save reviews after finishing. A revision request records feedback 
 These commands need no language model and no coordinator.
 
 ```sh
-agentboard init                     # instructions to paste into AGENTS.md or CLAUDE.md
+agentboard setup                    # connect this project to your agents, see below
 agentboard test -- pytest           # runs your command and stores its exit code
 agentboard test --junit report.xml --coverage coverage.json -- \
   pytest --junitxml=report.xml --cov --cov-report=json
@@ -110,24 +110,24 @@ agentboard test --junit report.xml --coverage coverage.json -- \
 
 `agentboard test` returns the exit code of your command. Counts and coverage need the reports that the test tool writes during that run.
 
-**Skills.** `agentboard hook` reads the JSON of an agent's tool hook. It stores which skill was read and the first time a session edits each file. It stores no prompt, command or file content, and does nothing in a repository that does not use AgentBoard. For Claude Code, add this to `.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Skill|Read|Edit|MultiEdit|Write|NotebookEdit|Bash",
-        "hooks": [{ "type": "command", "command": "agentboard hook", "async": true }]
-      }
-    ],
-    "UserPromptExpansion": [
-      { "hooks": [{ "type": "command", "command": "agentboard hook", "async": true }] }
-    ]
-  }
-}
-```
+**Skills.** `agentboard hook` reads the JSON of an agent's tool hook. It stores which skill was read and the first time a session edits each file. It stores no prompt, command or file content, and does nothing in a repository that does not use AgentBoard. `agentboard setup` turns it on for Claude Code.
 
 Codex has a `PostToolUse` hook too. Use `agentboard hook --agent codex` there.
 
-**What is left.** Claude Code passes its plan limits to a [status line command](https://code.claude.com/docs/en/statusline). Set `agentboard statusline` as that command, and the Usage page shows the remaining allowance and when it resets. Other tools can send a `meter` event.
+**What is left.** Claude Code passes its plan limits to a [status line command](https://code.claude.com/docs/en/statusline). `agentboard setup` sets `agentboard statusline` as that command, unless you have your own. The Usage page then shows the remaining allowance and when it resets. Other tools can send a `meter` event.
+
+## Connect a project
+
+Run this once in a project. It shows every change and asks before it writes.
+
+```sh
+agentboard setup
+```
+
+| File | Change |
+| --- | --- |
+| `AGENTS.md` | Adds a marked block that tells agents how to report |
+| `CLAUDE.md` | Imports `AGENTS.md`, if it does not already |
+| `.claude/settings.json` | Adds the skill hook and the status line. Your other settings stay |
+
+`agentboard setup --undo` removes all of it. Recorded history stays. `agentboard init` only prints the instructions, for agents that read neither file. If AgentBoard is not installed as a command, say how to start it, for example `--command "uv run agentboard"`.

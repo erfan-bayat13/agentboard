@@ -27,9 +27,6 @@ function entry(use, project) {
     <div>${strip(use)}</div></li>`;
 }
 
-const hook = JSON.stringify({hooks: Object.fromEntries([['PostToolUse', 'Skill|Read|Edit|MultiEdit|Write|NotebookEdit|Bash'], ['UserPromptExpansion', '']]
-  .map(([name, matcher]) => [name, [{...matcher && {matcher}, hooks: [{type: 'command', command: 'agentboard hook', async: true}]}]]))}, null, 2);
-
 export function render(root, project) {
   const {skill_log: log, available_skills: available} = project, used = new Set(log.map(use => use.skill.split(':').at(-1)));
   const gaps = project.items.filter(item => item.kind === 'gap'), idle = available.filter(name => !used.has(name) && !gaps.some(item => item.summary.endsWith(' ' + name))), seen = log.some(use => use.basis === 'observed');
@@ -40,6 +37,6 @@ export function render(root, project) {
     ${gaps.length ? `<section><h3>Expected, but not seen</h3><ul class="plain">${gaps.map(item => `<li>${escape(item.summary)}</li>`).join('')}</ul></section>` : ''}
     ${idle.length ? `<section><h3>In this repository, but not seen in use</h3><p>${names(idle)}</p></section>` : ''}
     <section><details data-more="hook" ${seen || log.length ? '' : 'open'}><summary>${seen ? 'How this is recorded' : 'Record skills automatically'}</summary>
-      <p>An agent’s tool hook can tell AgentBoard which skills were loaded and when each file was first edited. No model is needed, and no prompt, command or file content is stored. For Claude Code, add this to <code>.claude/settings.json</code>:</p><pre><code>${escape(hook)}</code></pre>
+      <p>An agent’s tool hook can tell AgentBoard which skills were loaded and when each file was first edited. No model is needed, and no prompt, command or file content is stored. For Claude Code, <code>agentboard setup</code> turns it on.</p>
       <p class="fine">Codex has a similar hook. Use the command <code>agentboard hook --agent codex</code> there. Without a hook, agents can report skills themselves.</p></details></section></div>`;
 }

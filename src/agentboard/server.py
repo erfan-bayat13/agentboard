@@ -4,6 +4,7 @@ import json
 import secrets
 import sys
 import threading
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -303,7 +304,10 @@ def make_server(board, port, demo_mode=False):
     return server
 
 
-def serve(board, port, demo_mode=False):
+def serve(board, port, demo_mode=False, open_page=False):
     with make_server(board, port, demo_mode) as server:
-        print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
+        url = f"http://127.0.0.1:{server.server_port}"
+        print("Open", url, flush=True)
+        if open_page:
+            webbrowser.open(url)
         server.serve_forever()

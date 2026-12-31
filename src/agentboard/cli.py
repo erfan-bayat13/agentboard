@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import hook, statusline, testrun
+from . import connect, hook, statusline, testrun
 from .board import Board
 from .demo import demo, overnight, showcase, solo
 from .history import COMMON, FIELDS, HUMAN, MACHINE
@@ -103,7 +103,13 @@ def run():
         event.add_argument("--" + name)
     commands.add_parser("finish").add_argument("run")
     commands.add_parser("show").add_argument("run", nargs="?")
-    commands.add_parser("init", help="set up this repository and print text for your agent")
+    commands.add_parser("init", help="only print the instructions for your agent")
+    setup = commands.add_parser("setup", help="connect this project to your coding agents")
+    setup.add_argument("--undo", action="store_true", help="remove everything setup added")
+    setup.add_argument("--yes", action="store_true", help="write without asking")
+    setup.add_argument("--no-open", action="store_true", help="do not open the board afterwards")
+    setup.add_argument("--command", dest="start_with", help='how agents start AgentBoard, by default "agentboard"')
+    setup.add_argument("--port", type=int, default=8765)
     commands.add_parser(
         "statusline", help="store usage limits from Claude Code's status line JSON"
     )
@@ -155,6 +161,9 @@ def run():
         print(board.report(a.run, a.kind, a.agent, a.summary, a.file, a.tokens, a.id))
     elif a.command == "event":
         print(board.record(event_body(a), a.id))
+    elif a.command == "setup":
+        if connect.run(board.root, GUIDE, a.start_with, a.undo, a.yes) and not a.no_open:
+            serve(board, a.port, open_page=True)
     elif a.command == "init":
         print("Ready. Add this to the instructions of your coding agents:\n", file=sys.stderr)
         print(GUIDE)

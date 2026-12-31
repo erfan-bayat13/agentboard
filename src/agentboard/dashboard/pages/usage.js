@@ -8,7 +8,7 @@ const title = key => key[0].toUpperCase() + key.slice(1);
 const kinds = {input: 'New input', output: 'Output', cache_read: 'Read from cache', cache_write: 'Written to cache'};
 
 function allowance(limits) {
-  if (!limits.length) return `<section><h3>What is left</h3><p class="fine">Unknown. No agent has reported its limits. Claude Code can share them through its status line: set the command to <code>agentboard statusline</code>. Other tools can send a <code>meter</code> event.</p></section>`;
+  if (!limits.length) return `<section><h3>What is left</h3><p class="fine">Unknown. No agent has reported its limits. Run <code>agentboard setup</code> to read them from Claude Code. Other tools can send a <code>meter</code> event.</p></section>`;
   return `<section><h3>What is left</h3><ul class="limits">${limits.map(limit => {
     const left = Math.max(0, Math.round(100 - limit.used_percent));
     return `<li><span>${escape(limit.name)}<small>${escape(limit.agent)}</small></span>${limit.expired ? '<b>Unknown</b><p>This window has reset since the last reading.</p>'

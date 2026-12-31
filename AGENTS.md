@@ -25,3 +25,25 @@ See [README.md](README.md) for the source layout. Use `uv run python -m unittest
 ## graphify
 
 When the user types `/graphify`, invoke the Skill tool with `skill: "graphify"` before doing anything else. The user's local skill is at `~/.Codex/skills/graphify/SKILL.md`.
+
+<!-- agentboard:start -->
+## Reporting to AgentBoard
+
+AgentBoard shows the user what changed and why. Report only what happened. It works
+without these reports, so never stop your work because a command failed.
+
+    run=$(uv run agentboard start "The task in the user's words" --scope path/you/may/edit)
+    uv run agentboard event decision --agent NAME --run "$run" --file PATH --summary "What you chose" \
+      --json '{"reason": "Why", "alternatives": ["What you did not choose"]}'
+    uv run agentboard test --run "$run" --agent NAME -- YOUR TEST COMMAND
+    uv run agentboard event skill --agent NAME --run "$run" --file PATH --json '{"skill": "SKILL NAME"}'
+    uv run agentboard event usage --agent NAME --run "$run" --json '{"tokens": 1200, "model": "MODEL"}'
+    uv run agentboard finish "$run"
+
+- Report a decision when you pick a library, change an algorithm, add a dependency,
+  weaken a test or leave the scope. Cite requirements as "requirement:REQ-01@1".
+- Run tests through `uv run agentboard test`, so the result is measured and not only claimed.
+- Ask with `uv run agentboard event thread --thread ID --state waiting --json '{"question": "..."}'`.
+- Report a skill when you load it, before you edit. Skip this if `uv run agentboard hook` is set up.
+- `uv run agentboard project` prints the current state, `uv run agentboard event --help` every field.
+<!-- agentboard:end -->

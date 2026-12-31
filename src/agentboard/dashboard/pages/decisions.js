@@ -39,7 +39,7 @@ export function render(root, project, actions) {
       <div class="pick" role="group" aria-label="Show">${[['all', `All ${all.length}`], ['open', `To review ${all.filter(waits).length}`]].map(([name, label]) => `<button data-filter="${name}" aria-pressed="${filter === name}">${label}</button>`).join('')}</div></div>
     <section class="agreed"><h3>What you agreed</h3>${requirements.length ? `<ul>${requirements.map(entry => `<li><button class="link" data-open="${escape('requirement:' + entry.id)}">${escape(entry.id)}</button>
       ${entry.accepted ? `<b>${escape(entry.accepted.text)}</b>` : '<span>Nothing accepted yet</span>'}${entry.proposals.length ? `<em>${entry.proposals.length} waiting for your approval</em>` : ''}</li>`).join('')}</ul>` : '<p class="fine">No requirement is recorded. An agent can propose one, and only you can accept it.</p>'}</section>
-    ${shown.length ? `<ol class="ledger">${shown.map(item => entry(item, project)).join('')}</ol>` : `<p class="fine">${all.length ? 'You have reviewed every decision.' : 'No agent has reported a decision yet. Run <code>agentboard init</code> for instructions to give your agent.'}</p>`}</div>`;
+    ${shown.length ? `<ol class="ledger">${shown.map(item => entry(item, project)).join('')}</ol>` : `<p class="fine">${all.length ? 'You have reviewed every decision.' : 'No agent has reported a decision yet. Run <code>agentboard setup</code> to connect your agent.'}</p>`}</div>`;
   root.onclick = event => {
     const control = event.target.closest('[data-open], [data-filter]');
     if (control?.dataset.open) return actions.open(control.dataset.open);

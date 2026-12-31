@@ -42,3 +42,5 @@ The user found the project had drifted from the [brief](../../AgentBoard-project
 - Restart: `uv run agentboard demo`, then `uv run python -m unittest -v`.
 
 **Proof line.** The user approved it for the Board. `proof.py` builds `proof[]` for each run: asked, chose, changed, tested, reviewed. The rules are in the [contract](../contract.md), the tests in `ProofTest`. A task with nothing else to review has an "Accept this task" button, also approved.
+
+**Setup.** `connect.py` adds the agent instructions, the hook and the status line, shows a diff first and can undo it. The user approved it and had it turned on here. `AGENTS.md` and `.claude/settings.json` use `uv run agentboard`, so no global install is needed. A live session recorded a real edit and the plan limits. Next: install from GitHub after a push, then PyPI (name and license open).
