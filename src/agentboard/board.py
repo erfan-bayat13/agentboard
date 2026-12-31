@@ -436,7 +436,7 @@ class Board:
         found = next((i for i in self.read(run)["items"] if i["id"] == item), None)
         if not found:
             if item.startswith(("scope/", "skill/")):
-                raise Conflict("This item is no longer open")
+                raise Conflict("The evidence changed since this page was loaded")
             raise ValueError("Unknown review item")
         body = dict(
             v=1, type="review", source="review", item=item, state=state, summary=note

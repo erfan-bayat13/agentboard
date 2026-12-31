@@ -75,7 +75,7 @@ class Review(unittest.TestCase):
         return self.run_js(f"page({json.dumps(ref)}, {json.dumps(data)})")
 
     def test_saves_send_the_displayed_version(self):
-        self.project["targets"] = [target(), target("fft")]
+        self.project["targets"] = [target(), target("fft", answers=[dict(id="r2"), dict(id="r1")])]
         fields = json.dumps(dict(state="accepted", note="ok"))
         self.assertEqual(
             self.run_js(
@@ -85,8 +85,8 @@ class Review(unittest.TestCase):
                 " sent({proposal: 'p1'}, {}, 'rejected')]"
             ),
             [
-                dict(item="e17", version="item-e17-t1-r1", state="accepted", note="ok"),
-                dict(target="loop", worktree="fft", version="v-fft", state="accepted", note="ok"),
+                dict(item="e17", version="item-e17-t1-r1", seen=None, state="accepted", note="ok"),
+                dict(target="loop", worktree="fft", version="v-fft", seen="r2", state="accepted", note="ok"),
                 dict(requirement="REQ-01", kind="constraint", text="Allow AdamW", base_version=1),
                 dict(proposal="p1", state="rejected"),
             ],
@@ -146,6 +146,24 @@ class Review(unittest.TestCase):
         self.assertIn("Unknown</span>", self.page("item:e17"))
         review["freshness"] = "current"
         self.assertIn("checked>", self.page("item:e17"))
+
+    def test_earlier_answers_are_explained(self):
+        def answer(key, state, **fields):
+            return dict(dict(id=key, state=state, freshness="current", note=None, run=None,
+                             at="2026-12-31T08:00:00Z", worktree=None), **fields)  # fmt: skip
+
+        item = self.project["items"][1]
+        item["review"].update(state="dismissed", freshness="current")
+        item["answers"] = [
+            answer("r3", "dismissed", run="other"),
+            answer("r2", "accepted", run=item["run"]["value"], freshness="stale", note="<b>was fine"),
+            answer("r1", "accepted", freshness="unknown"),
+        ]
+        html = self.page("item:e17")
+        for part in ('for the same change in <a href="/run?other">another run</a>', "2 earlier answers",
+                     "about a different version", "version unknown", "&lt;b&gt;was fine"):  # fmt: skip
+            self.assertIn(part, html)
+        self.assertEqual(html.count("another run</a>"), 1)
 
     def test_outdated_proposals_can_only_be_rejected(self):
         proposal = dict(

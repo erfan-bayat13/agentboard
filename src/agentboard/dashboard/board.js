@@ -63,9 +63,12 @@ async function save(path, body, done, form) {
   } catch (error) {
     if (error.conflict || error.status === 403) await load();
     else $('#status').textContent = '';
+    // Without its evidence an item has no form any more. The note must not disappear with it.
+    const lost = error.conflict && body.note && ![...document.querySelectorAll('textarea')].some(field => field.value === body.note);
     $('#error').textContent = 'Not saved. ' + (error.conflict
-      ? 'The project changed while this page was open. Anything you typed is kept. Check the current version, then try again.'
+      ? `${error.message} ${lost ? `This was your note: “${body.note}”` : 'Anything you typed is kept. Check the current version, then try again.'}`
       : error.status === 403 ? 'The server refused the change, as it does after a restart. Try again.' : error.message);
+    if ($('#detail').hidden) $('#error').scrollIntoView({block: 'center'});
     throw error;
   } finally { saving = false; }
   await load(done, form);
@@ -95,6 +98,7 @@ function frame() {
 function place() {
   const {empty} = $('main').dataset, detail = !!ref && !onOverview(ref);
   $('#detail').hidden = !detail;
+  detail ? $('#detail .tools').append($('#error')) : $('#stale').after($('#error')); // the details cover the page
   $('#empty').hidden = empty !== 'true' || view !== 'overview';
   for (const name of views) $('#' + name).hidden = name !== view || name === 'overview' && empty === 'true';
   for (const tab of document.querySelectorAll('.top nav a')) tab.toggleAttribute('aria-current', tab.hash === '#' + view);

@@ -31,6 +31,9 @@ function title(ref, project) {
   return found?.title || found?.task || found?.summary || found?.accepted?.text || plain;
 }
 
+// The latest answer this page shows. Sent along, so a save cannot overwrite one it never showed.
+export const seen = entry => entry.answers?.[0]?.id ?? null;
+
 // One line about an event. The result is untrusted, so escape it before use as HTML.
 export function text(event, project) {
   if (!event) return 'Unknown event';

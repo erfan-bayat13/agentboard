@@ -1,5 +1,5 @@
 // Decision, code, thread and requirement pages.
-import {basis, escape, text, when} from '/shared.js';
+import {basis, escape, seen, text, when} from '/shared.js';
 
 const oneWorktree = project => new Set([...project.runs, ...project.targets].map(entry => entry.worktree)).size < 2;
 const split = ref => { const cut = ref.indexOf(':'); return [ref.slice(0, cut), ref.slice(cut + 1)]; };
@@ -60,7 +60,7 @@ export function send(form, button, project, actions) {
   const entry = target ? project.targets.find(entry => entry.id === id && entry.worktree === worktree)
     : project.items.find(entry => entry.id === id);
   return actions.review({...target ? {target: id, worktree} : {item: id},
-    version: entry.version, state: button?.value || data.state, note: data.note});
+    version: entry.version, seen: seen(entry), state: button?.value || data.state, note: data.note});
 }
 
 // Reviews
@@ -75,16 +75,29 @@ export function standing({state, freshness}) {
   return mark('Unknown', 'amber') + ` Your earlier answer was “${escape(state)}”. It is unknown whether it still applies.`;
 }
 
+// What the user answered before, newest first. `run` is the run the page shows this for.
+export function past({id, answers = [], worktree}, run) {
+  const line = answer => `“${escape(answer.state)}”, ${when(answer.at)}${
+    answer.run && run && answer.run !== run ? `, for the same ${id.startsWith('skill/') ? 'skill' : 'change'} in ${link('run:' + answer.run, 'another run')}` : ''}${
+    answer.worktree && answer.worktree !== worktree ? `, for the same code in worktree ${escape(answer.worktree)}` : ''}${
+    {stale: ', about a different version', unknown: ', version unknown'}[answer.freshness] ?? ''}`;
+  const [latest, ...earlier] = answers;
+  if (!latest) return '';
+  return `${note(`Latest answer: ${line(latest)}`)}${earlier.length ? `<details data-more="answers"><summary>${earlier.length} earlier ${earlier.length === 1 ? 'answer' : 'answers'}</summary>
+    <ul class="list">${earlier.map(answer => `<li>${line(answer)}${answer.note ? `<div>${escape(answer.note)}</div>` : ''}</li>`).join('')}</ul></details>` : ''}`;
+}
+
 // The choice belongs to one version, so it is dropped when the version changes. The note is kept.
 function review(ref, entry, title, hint = '') {
   const {state, freshness, note: saved} = entry.review, [kind, id] = split(ref);
   if (entry.kind === 'question') return `<form class="review" data-review="${escape(ref)}"><h3>${title}</h3>
     ${freshness === 'none' || state === 'pending' ? '' : `<p>${freshness === 'current' ? mark(state === 'dismissed' ? 'Dismissed' : 'Answered') : mark('The question changed since your answer', 'amber')}</p>`}
+    ${past(entry)}
     <label class="note">Answer <textarea name="note" maxlength="1600">\n${escape(saved)}</textarea></label>
     <button value="accepted">Save answer</button><button class="plain" value="dismissed">Dismiss question</button>
     <p class="quiet">Saved on this board only. The agent does not receive it, so pass it on yourself.</p></form>`;
   return `<form class="review" data-review="${escape(ref)}" ${kind === 'target' ? `data-worktree="${escape(entry.worktree)}"` : ''}>
-    <h3>${title}</h3><p>${standing(entry.review)}</p>
+    <h3>${title}</h3><p>${standing(entry.review)}</p>${past(entry, entry.run?.value)}
     <fieldset><legend>Decision</legend>${Object.entries(choices).map(([value, label]) =>
       `<label><input type="radio" name="state" value="${value}" data-version="${escape(entry.version)}" required ${
         freshness === 'current' && state === value ? 'checked' : ''}> ${label}</label>`).join('')}</fieldset>
@@ -218,6 +231,7 @@ function itemPage(id, context) {
           : context.slot(async () => item.kind === 'finding' && !item.run?.value ? note('Compared with your last commit.') + diff(await context.diff(file)) : runDiff(item.run, file, context))}`;
     }).join('') || (['question', 'gap'].includes(item.kind) ? '' : note('No files were named, so there is no diff to show.'))}
     ${review('item:' + item.id, item, item.kind === 'question' ? 'Your answer to the question' : ['scope', 'finding'].includes(item.kind) ? 'Your view of this' : 'Review of this report', {
+      scope: 'One answer covers the same change in every run that lists it.',
       assessment: item.requirements.length ? 'Accepting leaves the requirement as it is. To change it, open the requirement and propose new wording.' : ''}[item.kind])}
     ${others.length ? `<h2>Other reports on these files</h2>${note('From the same thread. The reports do not say that they are linked.')}
       ${list(others.map(entry => itemRow(entry, project)))}` : ''}`;
