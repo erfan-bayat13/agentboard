@@ -1,7 +1,7 @@
 # Coordinate the dashboard build
 
 State: active
-Updated: 2026-12-31 10:27 UTC
+Updated: 2026-12-31 10:50 UTC
 Owner and session: Claude Code, coordinator (previously D2)
 Branch or worktree: local branch dashboard-core
 Editing: STATUS.md, docs/dev/. The user is closing the other sessions and continuing in this one
@@ -11,8 +11,8 @@ Editing: STATUS.md, docs/dev/. The user is closing the other sessions and contin
 - Goal: take the first milestone from agreed design to a verified dashboard.
 - Latest result: D1–D4 reconciled in [dashboard-plan.md](../dashboard-plan.md). All four reports were ready for review with no active writer.
 - G1 passed. The user chose core first (AB-020). D1–D4 threads are archived.
-- B1 is done. The user asked for parallel subagents.
-- Next concrete action: review wave 2 of the [plan](../dashboard-plan.md#build-order), commit it, then start wave 3.
+- Waves 1 to 3 are reviewed and committed. The user asked for parallel subagents.
+- Next concrete action: review Q1 and U4, fix the findings, then run the full suite, `uv build` and the installed demo.
 
 ## Notes for wave 3
 
@@ -29,3 +29,4 @@ Editing: STATUS.md, docs/dev/. The user is closing the other sessions and contin
 
 - 2026-12-31 10:27 UTC: the user asked this session to act as coordinator. Read all threads, wrote the plan, corrected outdated lines in layouts.md and refreshed STATUS.md. `uv run python -m unittest` passed 5 tests on the unchanged code.
 - 2026-12-31 10:29 UTC: verified the design phase. Tests and `uv build` pass, record order, references, milestone counts, token totals and file hashes in the examples agree, and no secrets were found in the files to commit.
+- 2026-12-31 10:50 UTC: `uv run python -m unittest` passes 121 tests. Random malformed agent events (about 1,350 stored) did not break `/project`.
