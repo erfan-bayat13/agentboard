@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 from . import intent, overview, watchlist
 from .board import encode
 from .history import Conflict, hashes
-from .repository import snapshot
+from .privacy import secret
 
 HERE = Path(__file__).resolve().parent / "dashboard"
 ASSETS = {
@@ -163,9 +163,11 @@ class Api:
         if active:
             path = text_field(data, "path")
             root = self.board.root_of(self.board.worktree)
-            entry = snapshot(root, {path}).get(path) if root else None
+            entry = self.board.snapshot(root, {path}).get(path) if root else None
             if entry is None:
                 raise ValueError("Choose a file in this worktree that Git can see")
+            if secret(path):
+                raise ValueError("This file looks like a secret, so its text is never read here")
             selector, version = checked_selector(entry, data.get("selector"), path)
             body = dict(path=path, selector=selector, selected_version=version)
         else:

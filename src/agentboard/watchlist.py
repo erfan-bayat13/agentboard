@@ -10,6 +10,7 @@ import re
 
 from . import analysis
 from .history import claim, review_status
+from .privacy import NOT_STORED, left_out, secret
 
 
 def digest(text):
@@ -135,6 +136,8 @@ def locate(records, trees, worktree, target, body):
         found = select(entry, anchor, path)
         if found["version"] != approved.get("version"):
             found = None
+    if left_out(trees[worktree], path):
+        found = result("unavailable")
     found = found or select(entry, selector, path)
     if not found["version"]:
         reason = found["status"]
@@ -272,7 +275,11 @@ def comparisons(runs, evidence, trees, commit=None):
     if commit:
         found.append(dict(commit, id=None, thread=None))
     pairs = [(proof, trees.get(proof["worktree"], proof["current"])) for proof in found]
-    return [(proof, after) for proof, after in pairs if after is not None]
+    # Files left out by now cannot be compared with the live ones.
+    return [
+        (dict(proof, files=[f for f in proof["files"] if not left_out(after, f["path"])]), after)
+        for proof, after in pairs if after is not None
+    ]  # fmt: skip
 
 
 def finding_items(records, compared):
@@ -326,7 +333,7 @@ def changed_files(compared):
     for proof, _ in compared:
         for file in proof["files"]:
             key = proof["worktree"], file["path"]
-            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "tags")}
+            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "tags", "note")}
             result.setdefault(key, dict(kept, worktree=proof["worktree"], run=proof["id"]))
     return list(result.values())
 
@@ -374,5 +381,7 @@ def code(records, trees, evidence, target, worktree):
         target=target, worktree=worktree, path=body["path"], selector=body["selector"],
         **locate(records, trees, worktree, target, body),
         run=run, run_finished=run and evidence[run]["finished"],
-        diff=change and change["diff"],
+        diff=change and change["diff"], note=change and change["note"],
+        hidden=NOT_STORED if secret(body["path"])
+        else "Left out by .agentboardignore." if left_out(trees.get(worktree), body["path"]) else None,
     )  # fmt: skip

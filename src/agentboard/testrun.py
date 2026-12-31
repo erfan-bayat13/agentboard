@@ -13,7 +13,6 @@ from pathlib import Path
 
 from .analysis import added_lines, is_test_file
 from .history import code_digest
-from .repository import snapshot
 
 LIMIT = 50
 
@@ -73,11 +72,11 @@ def run(board, command, run=None, thread=None, agent=None, behaviors=(), junit_f
     if run and any(r["id"] == run for r in board.runs()) is False:
         raise ValueError("Unknown run")
     root = board.root_of(board.worktree)
-    tree = snapshot(root)
+    tree = board.snapshot(root)
     began, clock = time.time(), time.monotonic()
     code = subprocess.run(command).returncode
     # Files the tests wrote are not a later change, but an edit during the run is.
-    after = snapshot(root)
+    after = board.snapshot(root)
     if all(after.get(path) == entry for path, entry in tree.items()):
         tree = after
     body = dict(

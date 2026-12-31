@@ -5,6 +5,7 @@ See docs/dev/contract.md, "Skills, tests and tokens".
 """
 
 from .history import claim, moment, shown_at, thread_of
+from .privacy import left_out
 
 
 def usage(records, runs, state):
@@ -170,7 +171,8 @@ def timing(record, path, records, run):
         return unknown
     if change:
         return claim("before", "inferred", [skill, "event:" + change["id"]])
-    if run.get("current") is not None and digest(run["current"]) != start:
+    current = run.get("current")
+    if current is not None and not left_out(current, path) and digest(current) != start:
         return claim("before", "inferred", [skill])
     return unknown
 
