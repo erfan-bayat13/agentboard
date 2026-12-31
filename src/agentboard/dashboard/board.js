@@ -5,6 +5,7 @@ const names = ['overview', 'review', 'evidence'];
 const panels = {};
 const drafts = new Map(); // typed text and opened details, by panel and page
 let project = null, ref = null, depth = history.state?.depth ?? 0;
+let opener = null, within = false; // what opened the details, and whether from another detail
 let latest = 0, loading = null, saving = false, pressed = null, submitted = null;
 
 // Server
@@ -79,29 +80,28 @@ const report = [
   ['tokens', p => p.tokens?.total?.value != null]];
 
 function frame() {
-  const {project: {name}, visit, warnings = []} = project;
+  const {project: {name}, warnings = []} = project;
   const missing = report.filter(([, has]) => !has(project)).map(([label]) => label);
   const empty = !project.runs.length && !project.changes.files.length && !project.targets.length
     && !Object.keys(project.events).length;
   $('#name').textContent = name + (project.demo ? ' (demo)' : '');
   document.title = `${name} · AgentBoard`;
-  $('#visit').innerHTML = visit ? 'Last visit ' + when(visit.at) : 'First visit';
   $('#warnings').replaceChildren(...warnings.map(text => Object.assign(document.createElement('li'), {textContent: text})));
   $('#warnings').hidden = !warnings.length;
   $('#unreported').textContent = missing.length ? `Not reported: ${missing.join(', ')}.` : '';
   $('main').dataset.empty = empty;
-  $('main').dataset.evidence = missing.length < report.length;
   place();
 }
 
 function place() {
-  const {empty, evidence} = $('main').dataset, detail = !!ref && !onOverview(ref);
+  const {empty} = $('main').dataset, detail = !!ref && !onOverview(ref);
   $('#detail').hidden = !detail;
-  $('#empty').hidden = detail || empty !== 'true';
-  $('#overview').hidden = detail || empty === 'true';
-  $('#evidence').hidden = detail || empty === 'true' || evidence === 'false';
-  $('#unreported').hidden = detail || empty === 'true';
-  document.querySelectorAll('.seen').forEach(button => button.hidden = !project || (detail && button.matches('.narrow')));
+  $('#empty').hidden = empty !== 'true';
+  $('#overview').hidden = empty === 'true';
+  $('#evidence').hidden = empty === 'true';
+  $('#unreported').hidden = empty === 'true';
+  $('.seen').hidden = !project;
+  $('#back').hidden = !detail || !within;
 }
 
 // Draw one panel. Text the user typed, opened details and focus survive.
@@ -176,7 +176,7 @@ function settle() {
   const {focus, y} = history.state ?? {};
   const control = focus && find(focus);
   if (control) {
-    scrollTo(0, y);
+    if (!ref) scrollTo(0, y);
     return control.focus({preventScroll: true});
   }
   if (!ref && document.activeElement === document.body && !depth && !focus) return; // first load
@@ -185,8 +185,8 @@ function settle() {
   const target = ref && onOverview(ref) && (row(ref) ?? row('workstream:' + parent(ref)));
   const start = target || root.querySelector('h1, h2') || root;
   if (!start.matches('a, button, [tabindex]')) start.tabIndex = -1;
-  if (!target) scrollTo(0, 0);
-  start.focus();
+  if (root.id === 'review') $('#detail').scrollTo(0, 0);
+  start.focus({preventScroll: root.id === 'review'});
 }
 
 function remember(control) {
@@ -197,9 +197,21 @@ function open(next) {
   remember(pressed?.isConnected ? pressed : document.activeElement);
   next = resolve(next);
   if (next.startsWith('run:')) return location.assign('/run?' + encodeURIComponent(next.slice(4)));
+  within = !!ref && !onOverview(ref);
+  if (!within) opener = key(pressed?.isConnected ? pressed : document.activeElement);
   if (next !== ref) history.pushState({depth: ++depth}, '', address(next));
   $('#error').textContent = '';
   show(true);
+}
+
+// Leave the details and return to the control on the board that opened them.
+function close() {
+  if (depth > 0) history.pushState({depth: ++depth}, '', location.pathname);
+  else history.replaceState({depth: 0}, '', location.pathname);
+  $('#error').textContent = '';
+  show(false);
+  const control = opener && find(opener);
+  (control ?? $('#overview')).focus({preventScroll: true});
 }
 
 function back() {
@@ -277,17 +289,18 @@ addEventListener('hashchange', () => {
   show(true);
 });
 $('#refresh').onclick = $('#retry').onclick = actions.refresh;
-$('#back').onclick = back;
-document.querySelectorAll('.seen').forEach(button => button.onclick = () => actions.markSeen().catch(() => {}));
+$('#back').onclick = () => { within = false; back(); };
+$('#close').onclick = close;
+$('.seen').onclick = () => actions.markSeen().catch(() => {});
 
 // Full time on hover and focus
 const tip = $('#tip');
 function hint(event) {
-  const time = event.target.closest?.('time[data-full]');
+  const time = event.target.closest?.('[data-tip], time[data-full]');
   tip.hidden = !time;
   if (!time) return;
-  tip.textContent = time.dataset.full;
-  time.setAttribute('aria-describedby', 'tip');
+  tip.textContent = time.dataset.tip ?? time.dataset.full;
+  if (!time.dataset.tip) time.setAttribute('aria-describedby', 'tip');
   const box = time.getBoundingClientRect();
   tip.style.left = Math.max(8, Math.min(box.left, innerWidth - tip.offsetWidth - 8)) + 'px';
   tip.style.top = (box.bottom + tip.offsetHeight + 8 > innerHeight ? box.top - tip.offsetHeight - 4 : box.bottom + 4) + 'px';
@@ -296,7 +309,11 @@ addEventListener('mouseover', hint);
 addEventListener('focusin', hint);
 addEventListener('focusout', () => tip.hidden = true);
 addEventListener('scroll', () => tip.hidden = true, true);
-addEventListener('keydown', event => { if (event.key === 'Escape') tip.hidden = true; });
+addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (tip.hidden && !$('#detail').hidden) close();
+  tip.hidden = true;
+ });
 
 history.scrollRestoration = 'manual';
 await Promise.all(names.map(async name => {

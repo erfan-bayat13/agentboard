@@ -7,6 +7,7 @@ import hashlib
 import json
 
 from .history import Conflict, claim, moment, review_status, shown_at, thread_of
+from .repository import UNREADABLE
 
 
 def requirements(records):
@@ -147,9 +148,11 @@ def open_questions(records):
 
 
 def measurable(record, path, trees):
-    """False if the worktree is gone, or Git has never shown this file."""
+    """False if the worktree is gone, or the file is unreadable or unknown to Git."""
     tree = trees.get(record["worktree"])
-    return tree is not None and (path in tree or path in record["observed"])
+    if tree is None or tree.get(path, {}).get("hash") == UNREADABLE:
+        return False
+    return path in tree or path in record["observed"]
 
 
 def cited_files(record, trees):
@@ -158,7 +161,9 @@ def cited_files(record, trees):
     tree, files = trees.get(name), []
     for path in dict.fromkeys(record["body"].get("files") or []):
         live = (tree or {}).get(path, {}).get("hash")
-        if tree is None or path not in observed:
+        if live == UNREADABLE:
+            live, status = None, "unknown"
+        elif tree is None or path not in observed:
             status = "unknown"
         elif live is None:
             status = "missing"

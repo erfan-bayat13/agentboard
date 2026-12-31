@@ -1,1 +1,44 @@
-/* Styles of the evidence panel. Scope every rule to #evidence. */
+/* Evidence charts. Scope every rule to #evidence. */
+#evidence{--a1:#257de0;--a2:#00a888;--a3:#6a4ce2;--a4:#d94f8a;--a0:#8085a6;padding-bottom:20px}
+#evidence .a1{--c:var(--a1)}#evidence .a2{--c:var(--a2)}#evidence .a3{--c:var(--a3)}#evidence .a4{--c:var(--a4)}#evidence .a0{--c:var(--a0)}
+#evidence .p0{--c:#1b1f42}#evidence .p1{--c:#4b539c}#evidence .p2{--c:#8088cb}#evidence .p3{--c:#a9afdf}#evidence .p4{--c:#c6cae6}
+#evidence .charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:36px 56px}
+#evidence h3{font-size:18px;font-stretch:88%;font-weight:640;margin:0 0 16px;color:#1b1f42}
+#evidence ul{list-style:none;margin:0;padding:0}
+#evidence p{margin:10px 0 0}
+#evidence :is(.fine,small,.checks span){color:#5b5f7d;font-size:13.5px}
+#evidence .link{border:0;border-radius:3px;background:none;padding:0;text-align:left}
+#evidence .link b{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+#evidence b{font-weight:600}
+
+#evidence .split{display:flex;flex-wrap:wrap;align-items:center;gap:24px}
+#evidence .donut{flex:none;width:148px;transform:none}
+#evidence .donut circle{fill:none;stroke:var(--c);stroke-width:18;transform:rotate(-90deg)}
+#evidence .donut text{fill:#5b5f7d;font-size:12.5px}
+#evidence .donut .sum{fill:#1b1f42;font-size:27px;font-weight:640;font-stretch:88%}
+#evidence .key{flex:1 1 150px;min-width:0}
+#evidence .key b{white-space:nowrap;padding-left:8px}
+#evidence .key li{display:flex;align-items:center;gap:8px;padding:3px 0}
+#evidence .key i{flex:none;width:10px;height:10px;border-radius:2px;background:var(--c)}
+#evidence :is(.key,.bars) b{margin-left:auto;font-variant-numeric:tabular-nums}
+#evidence .bars{margin-top:18px}
+#evidence .bars li{display:grid;grid-template-columns:76px minmax(0,1fr) 64px;align-items:center;gap:10px;padding:3px 0}
+#evidence .bars svg{width:100%;height:10px;border-radius:0 4px 4px 0}
+#evidence .bars rect{fill:var(--c)}
+
+#evidence .files li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:0 0 14px}
+#evidence .files svg{grid-column:1/-1;width:100%;height:10px;border-radius:2px}
+#evidence .files .sum{grid-area:1/2;font-variant-numeric:tabular-nums}
+#evidence .files i{font-style:normal;background:none}
+#evidence .less{fill:#e0605c}
+#evidence .more{fill:#2f9e6e}
+#evidence .files small{grid-column:1/-1}
+#evidence .files .link small{margin-left:4px}
+#evidence .critical{color:#8a5300}
+
+#evidence .checks li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:12px;padding-bottom:14px}
+#evidence .checks :is(b,span,small){display:block}
+#evidence .checks circle{fill:#8085a6}
+#evidence .checks .failed circle{fill:#d84a48}
+#evidence .checks .passed circle{fill:#2f9e6e}
+#evidence .checks path{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

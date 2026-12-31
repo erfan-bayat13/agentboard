@@ -21,13 +21,15 @@ ASSETS = {
         "/" + name: name
         for name in (
             "board.css", "board.js", "shared.js", "run.js",
-            "overview/overview.css", "overview/overview.js",
+            "overview/overview.css", "overview/overview.js", "overview/timeline.js",
+            "fonts/archivo.woff2",
             "review/review.css", "review/review.js",
             "evidence/evidence.css", "evidence/evidence.js",
         )
     },
 }  # fmt: skip
 MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+MIME[".woff2"] = "font/woff2"
 MAX_BODY = 16384
 KEPT_TREES = 32
 
@@ -134,7 +136,8 @@ class Api:
             raise ValueError("active must be true or false")
         if active:
             path = text_field(data, "path")
-            entry = snapshot(self.board.root, {path}).get(path)
+            root = self.board.root_of(self.board.worktree)
+            entry = snapshot(root, {path}).get(path) if root else None
             if entry is None:
                 raise ValueError("Choose a file in this worktree that Git can see")
             selector, version = checked_selector(entry, data.get("selector"), path)
@@ -167,6 +170,11 @@ def checked_selector(entry, selector, path):
     if kind == "lines":
         clean["hash"] = found["version"]
     return clean, found["version"]
+
+
+class Server(ThreadingHTTPServer):
+    # The default of 5 resets connections when a page or several tabs load at once.
+    request_queue_size = 128
 
 
 def make_server(board, port, demo_mode=False):
@@ -261,7 +269,7 @@ def make_server(board, port, demo_mode=False):
                 raise ValueError("Send a JSON object")
             self.send_json(api.post(self.path, data))
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = Server(("127.0.0.1", port), Handler)
     host = f"127.0.0.1:{server.server_port}"
     return server
 

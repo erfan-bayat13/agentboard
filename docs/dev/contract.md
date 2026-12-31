@@ -134,7 +134,7 @@ Lists are always present and may be empty. Milestones, threads and experiments h
 
 `events` resolves every `event:` reference in the response, so the UI can show text and times without another request. It also holds all events of threads that are not `done`, for the thread page.
 
-- Each entry has `seq`, `type`, `basis`, `at` (displayed time), `received_at`, `agent`, `role`, `run`, `thread`, `subject`, `state` and `summary`. Fields that do not apply are `null`. A missing `thread` is filled from the event's run or experiment.
+- Each entry has `seq`, `type`, `basis`, `at` (displayed time), `received_at`, `agent`, `role`, `run`, `thread`, `subject`, `state`, `summary`, `tokens` and `phase`. Fields that do not apply are `null`. A missing `thread` is filled from the event's run or experiment.
 - `subject` is what the event is about, such as `milestone:bench-gpu`. `state` is the state that event reported.
 - `summary` is the first present of the reporter's `summary`, `question`, `result`, `text` or `skill`. If all are absent it is `null`, and the UI writes a line from `subject` and `state`, such as "GPU latency measured: blocked".
 - Summaries are untrusted text. Snapshots and diffs are never included.
@@ -220,7 +220,7 @@ requirement:REQ-01@1  <- cited by <-  assessment event  -> files[] {path, hash}
 - **Assessments** cite an exact requirement version. After an amendment the old assessment still points to `@1` and gets `requirement_current: false`. It is not silently re-evaluated.
 - **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version.
 - **Target version** is the hash of the selected text, so edits elsewhere in the file do not reopen it.
-- **Evidence state** compares the hash at report time with the current one: `unchanged`, `changed`, `missing`, or `unknown` for old events with no captured hash.
+- **Evidence state** compares the hash at report time with the current one: `unchanged`, `changed`, `missing`, or `unknown` for old events with no captured hash and for files that cannot be read.
 
 ### Reviews
 
@@ -362,25 +362,25 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   "by_phase":[{"key":"implementation","value":8160}]
  },
  "events":{
-  "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null},
-  "e02":{"seq":2,"type":"workstream","basis":"reported","at":"2026-12-30T17:01:00Z","received_at":"2026-12-30T17:01:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:training","state":null,"summary":null},
-  "e03":{"seq":3,"type":"requirement_proposal","basis":"reported","at":"2026-12-30T17:02:00Z","received_at":"2026-12-30T17:02:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":null,"state":null,"summary":"Keep SGD"},
-  "e04":{"seq":4,"type":"requirement_decision","basis":"human","at":"2026-12-30T17:05:00Z","received_at":"2026-12-30T17:05:00Z","agent":null,"role":null,"run":null,"thread":null,"subject":"event:e03","state":"accepted","summary":null},
-  "e05":{"seq":5,"type":"milestone","basis":"reported","at":"2026-12-30T17:10:00Z","received_at":"2026-12-30T17:10:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-baseline","state":"done","summary":null},
-  "e06":{"seq":6,"type":"milestone","basis":"reported","at":"2026-12-30T17:11:00Z","received_at":"2026-12-30T17:11:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"planned","summary":null},
-  "e07":{"seq":7,"type":"thread","basis":"reported","at":"2026-12-30T17:30:00Z","received_at":"2026-12-30T17:30:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"active","summary":null},
-  "e08":{"seq":8,"type":"thread","basis":"reported","at":"2026-12-30T19:00:00Z","received_at":"2026-12-30T19:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"thread:stabilize","state":"active","summary":null},
-  "e09":{"seq":9,"type":"decision","basis":"reported","at":"2026-12-30T19:40:00Z","received_at":"2026-12-30T19:40:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Switched to AdamW to stabilize updates"},
-  "e10":{"seq":10,"type":"usage","basis":"reported","at":"2026-12-30T19:45:00Z","received_at":"2026-12-30T19:45:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Optimizer change"},
-  "e11":{"seq":11,"type":"experiment","basis":"reported","at":"2026-12-30T20:00:00Z","received_at":"2026-12-30T20:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"running","summary":null},
-  "e12":{"seq":12,"type":"finish","basis":"observed","at":"2026-12-30T20:05:00Z","received_at":"2026-12-30T20:05:00Z","agent":null,"role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":"run:a1b2c3d4e5f6","state":null,"summary":null},
-  "e13":{"seq":13,"type":"progress","basis":"reported","at":"2026-12-30T21:30:00Z","received_at":"2026-12-30T21:30:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"First kernel draft"},
-  "e14":{"seq":14,"type":"skill","basis":"reported","at":"2026-12-30T22:10:00Z","received_at":"2026-12-30T22:11:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"cuda-review"},
-  "e15":{"seq":15,"type":"milestone","basis":"reported","at":"2026-12-30T22:30:00Z","received_at":"2026-12-30T22:30:00Z","agent":"worker-a","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"blocked","summary":null},
-  "e16":{"seq":16,"type":"experiment","basis":"reported","at":"2026-12-31T08:05:00Z","received_at":"2026-12-31T08:05:00Z","agent":"watcher","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"succeeded","summary":"Loss 0.31"},
-  "e17":{"seq":17,"type":"assessment","basis":"reported","at":"2026-12-31T08:10:00Z","received_at":"2026-12-31T08:10:00Z","agent":"lead","role":"coordinator","run":null,"thread":"stabilize","subject":null,"state":null,"summary":"AdamW conflicts with keeping SGD"},
-  "e18":{"seq":18,"type":"briefing","basis":"reported","at":"2026-12-31T08:12:00Z","received_at":"2026-12-31T08:12:00Z","agent":"lead","role":"coordinator","run":null,"thread":null,"subject":null,"state":null,"summary":"Benchmarking waits on the FFT kernel. Check the optimizer change."},
-  "e19":{"seq":19,"type":"thread","basis":"reported","at":"2026-12-31T08:20:00Z","received_at":"2026-12-31T08:20:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"waiting","summary":"Fix odd sizes first, or benchmark even sizes only?"}
+  "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null,"tokens":null,"phase":null},
+  "e02":{"seq":2,"type":"workstream","basis":"reported","at":"2026-12-30T17:01:00Z","received_at":"2026-12-30T17:01:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:training","state":null,"summary":null,"tokens":null,"phase":null},
+  "e03":{"seq":3,"type":"requirement_proposal","basis":"reported","at":"2026-12-30T17:02:00Z","received_at":"2026-12-30T17:02:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":null,"state":null,"summary":"Keep SGD","tokens":null,"phase":null},
+  "e04":{"seq":4,"type":"requirement_decision","basis":"human","at":"2026-12-30T17:05:00Z","received_at":"2026-12-30T17:05:00Z","agent":null,"role":null,"run":null,"thread":null,"subject":"event:e03","state":"accepted","summary":null,"tokens":null,"phase":null},
+  "e05":{"seq":5,"type":"milestone","basis":"reported","at":"2026-12-30T17:10:00Z","received_at":"2026-12-30T17:10:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-baseline","state":"done","summary":null,"tokens":null,"phase":null},
+  "e06":{"seq":6,"type":"milestone","basis":"reported","at":"2026-12-30T17:11:00Z","received_at":"2026-12-30T17:11:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"planned","summary":null,"tokens":null,"phase":null},
+  "e07":{"seq":7,"type":"thread","basis":"reported","at":"2026-12-30T17:30:00Z","received_at":"2026-12-30T17:30:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"active","summary":null,"tokens":null,"phase":null},
+  "e08":{"seq":8,"type":"thread","basis":"reported","at":"2026-12-30T19:00:00Z","received_at":"2026-12-30T19:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"thread:stabilize","state":"active","summary":null,"tokens":null,"phase":null},
+  "e09":{"seq":9,"type":"decision","basis":"reported","at":"2026-12-30T19:40:00Z","received_at":"2026-12-30T19:40:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Switched to AdamW to stabilize updates","tokens":null,"phase":null},
+  "e10":{"seq":10,"type":"usage","basis":"reported","at":"2026-12-30T19:45:00Z","received_at":"2026-12-30T19:45:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Optimizer change","tokens":8160,"phase":"implementation"},
+  "e11":{"seq":11,"type":"experiment","basis":"reported","at":"2026-12-30T20:00:00Z","received_at":"2026-12-30T20:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"running","summary":null,"tokens":null,"phase":null},
+  "e12":{"seq":12,"type":"finish","basis":"observed","at":"2026-12-30T20:05:00Z","received_at":"2026-12-30T20:05:00Z","agent":null,"role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":"run:a1b2c3d4e5f6","state":null,"summary":null,"tokens":null,"phase":null},
+  "e13":{"seq":13,"type":"progress","basis":"reported","at":"2026-12-30T21:30:00Z","received_at":"2026-12-30T21:30:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"First kernel draft","tokens":null,"phase":null},
+  "e14":{"seq":14,"type":"skill","basis":"reported","at":"2026-12-30T22:10:00Z","received_at":"2026-12-30T22:11:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"cuda-review","tokens":null,"phase":null},
+  "e15":{"seq":15,"type":"milestone","basis":"reported","at":"2026-12-30T22:30:00Z","received_at":"2026-12-30T22:30:00Z","agent":"worker-a","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"blocked","summary":null,"tokens":null,"phase":null},
+  "e16":{"seq":16,"type":"experiment","basis":"reported","at":"2026-12-31T08:05:00Z","received_at":"2026-12-31T08:05:00Z","agent":"watcher","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"succeeded","summary":"Loss 0.31","tokens":null,"phase":null},
+  "e17":{"seq":17,"type":"assessment","basis":"reported","at":"2026-12-31T08:10:00Z","received_at":"2026-12-31T08:10:00Z","agent":"lead","role":"coordinator","run":null,"thread":"stabilize","subject":null,"state":null,"summary":"AdamW conflicts with keeping SGD","tokens":null,"phase":null},
+  "e18":{"seq":18,"type":"briefing","basis":"reported","at":"2026-12-31T08:12:00Z","received_at":"2026-12-31T08:12:00Z","agent":"lead","role":"coordinator","run":null,"thread":null,"subject":null,"state":null,"summary":"Benchmarking waits on the FFT kernel. Check the optimizer change.","tokens":null,"phase":null},
+  "e19":{"seq":19,"type":"thread","basis":"reported","at":"2026-12-31T08:20:00Z","received_at":"2026-12-31T08:20:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"waiting","summary":"Fix odd sizes first, or benchmark even sizes only?","tokens":null,"phase":null}
  }
 }
 ```

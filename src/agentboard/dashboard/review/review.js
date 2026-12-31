@@ -59,7 +59,7 @@ export function send(form, button, project, actions) {
   const entry = target ? project.targets.find(entry => entry.id === id && entry.worktree === worktree)
     : project.items.find(entry => entry.id === id);
   return actions.review({...target ? {target: id, worktree} : {item: id},
-    version: entry.version, state: data.state, note: data.note});
+    version: entry.version, state: button?.value || data.state, note: data.note});
 }
 
 // Reviews
@@ -77,6 +77,11 @@ export function standing({state, freshness}) {
 // The choice belongs to one version, so it is dropped when the version changes. The note is kept.
 function review(ref, entry, title, hint = '') {
   const {state, freshness, note: saved} = entry.review, [kind, id] = split(ref);
+  if (entry.kind === 'question') return `<form class="review" data-review="${escape(ref)}"><h3>${title}</h3>
+    ${freshness === 'none' || state === 'pending' ? '' : `<p>${freshness === 'current' ? mark(state === 'dismissed' ? 'Dismissed' : 'Answered') : mark('The question changed since your answer', 'amber')}</p>`}
+    <label class="note">Answer <textarea name="note" maxlength="1600">\n${escape(saved)}</textarea></label>
+    <button value="accepted">Save answer</button><button class="plain" value="dismissed">Dismiss question</button>
+    <p class="quiet">Saved on this board only. The agent does not receive it, so pass it on yourself.</p></form>`;
   return `<form class="review" data-review="${escape(ref)}" ${kind === 'target' ? `data-worktree="${escape(entry.worktree)}"` : ''}>
     <h3>${title}</h3><p>${standing(entry.review)}</p>
     <fieldset><legend>Decision</legend>${Object.entries(choices).map(([value, label]) =>
@@ -212,7 +217,6 @@ function itemPage(id, context) {
           : context.slot(() => runDiff(item.run, file, context))}`;
     }).join('') || (['question', 'gap'].includes(item.kind) ? '' : note('No files were named, so there is no diff to show.'))}
     ${review('item:' + item.id, item, item.kind === 'question' ? 'Your answer to the question' : item.kind === 'scope' ? 'Review of this change' : 'Review of this report', {
-      question: 'The question stays open until a later report settles it.',
       assessment: item.requirements.length ? 'Accepting leaves the requirement as it is. To change it, open the requirement and propose new wording.' : ''}[item.kind])}
     ${others.length ? `<h2>Other reports on these files</h2>${note('From the same thread. The reports do not say that they are linked.')}
       ${list(others.map(entry => itemRow(entry, project)))}` : ''}`;
@@ -274,7 +278,7 @@ function threadPage(id, {project}) {
       ['Workstreams', thread.workstreams.map(name => link('workstream:' + name, named(project.workstreams, name))).join(', ') || 'Unknown'],
       ['Contributors', escape(thread.contributors.join(', ')) || 'Unknown'],
       ['Runs', runs.map(run => `${link('run:' + run.id, run.task)}, started ${when(run.started)}, ${run.finished ? 'finished ' + when(run.finished) : 'not finished'}`).join('<br>') || 'None recorded']])}
-    ${questions.map(item => review('item:' + item.id, item, item.summary === thread.question ? 'Your answer to the open question' : escape(item.summary), 'The question stays open until a later report settles it.')).join('')}
+    ${questions.map(item => review('item:' + item.id, item, item.summary === thread.question ? 'Your answer to the open question' : escape(item.summary))).join('')}
     ${blocked.length ? `<h2>Blocked milestones</h2>${list(blocked.map(entry => `${link('milestone:' + entry.id, entry.title || entry.id)} ${how(entry.basis)}
       ${entry.blocked_by.map(cause => `<div>Waits for ${link(cause.ref, refName(cause.ref, project))}${cause.reason ? ': ' + escape(cause.reason) : ''}</div>`).join('') || '<div>Reason not reported</div>'}`))}` : ''}
     ${experiments.length ? `<h2>Experiments</h2>${list(experiments.map(entry => experiment(entry, project)))}` : ''}

@@ -206,6 +206,7 @@ def events(records, runs, state, wanted):
                 agent=body.get("agent"), role=body.get("role"),
                 run=body.get("run"), thread=thread, subject=subject(body),
                 state=body.get("state"), summary=next(filter(None, texts), None),
+                tokens=body.get("tokens"), phase=body.get("phase"),
             )  # fmt: skip
     return result
 

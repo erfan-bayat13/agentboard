@@ -1,4 +1,4 @@
-"""The overview panel, run in Node on the contract example and edge cases."""
+"""The overview and evidence panels, run in Node on the contract example and edge cases."""
 
 import json
 import re
@@ -30,16 +30,33 @@ def target(worktree, **fields):
     )  # fmt: skip
 
 
+def module(name, links):
+    """A dashboard module as a data URL, with its imports replaced by theirs."""
+    source = (DASHBOARD / name).read_text()
+    for path, url in links.items():
+        source = source.replace(f"'{path}'", f'"{url}"')
+    return "data:text/javascript," + quote(source)
+
+
+SHARED = module("shared.js", {})
+TIMELINE = module("overview/timeline.js", {"/shared.js": SHARED})
+LINKS = {"/shared.js": SHARED, "/overview/timeline.js": TIMELINE}
+OVERVIEW = module("overview/overview.js", LINKS)
+EVIDENCE = module("evidence/evidence.js", LINKS | {"/overview/overview.js": OVERVIEW})
+
+
 def draw(project, run=None):
-    """The panel's HTML. `run` is the answer of actions.run, or None if it fails."""
-    shared = quote((DASHBOARD / "shared.js").read_text())
-    panel = (DASHBOARD / "overview/overview.js").read_text()
-    panel = panel.replace("'/shared.js'", f'"data:text/javascript,{shared}"')
-    script = f"""{panel}
-const box = {{isConnected: true, innerHTML: ''}}, root = {{innerHTML: '', querySelector: () => box}};
-const run = {json.dumps(run)};
-await render(root, {json.dumps(project)}, {{run: async () => run ?? Promise.reject(Error('No answer'))}});
-console.log(JSON.stringify(root.innerHTML + box.innerHTML));"""
+    """The HTML of both panels. `run` is the answer of actions.run and code, or None if they fail."""
+    script = f"""import {{render as board}} from "{OVERVIEW}"; import {{render as proof}} from "{EVIDENCE}";
+const project = {json.dumps(project)}, run = {json.dumps(run)}, answer = async () => run ?? Promise.reject(Error('No answer'));
+let html = '';
+for (const render of [board, proof]) {{
+  const parts = {{}}, part = name => parts[name] ??= {{isConnected: true, innerHTML: '', clientWidth: 1200, querySelector: () => null}};
+  const root = {{innerHTML: '', querySelector: part}};
+  await render(root, project, {{run: answer, code: answer}});
+  html += root.innerHTML + Object.values(parts).map(part => part.innerHTML).join('');
+}}
+console.log(JSON.stringify(html));"""
     result = subprocess.run(
         [NODE, "--input-type=module"], input=script, capture_output=True, text=True
     )
@@ -52,46 +69,45 @@ def words(html):
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
 
 
-def section(html, title):
-    return re.search(rf"<h2>{title}.*?(?=<h2>|$)", html, re.S)[0]
+def decisions(html):
+    return re.findall(r'class="primary" data-open="(.*?)"', html)
 
 
 @unittest.skipUnless(NODE, "Node is not installed")
 class Overview(unittest.TestCase):
     def test_contract_example(self):
         html = draw(example())
-        streams = words(section(html, "Workstreams"))
-        self.assertRegex(streams, r"Benchmarking Blocked inferred .*1 of 2 milestones done")
-        self.assertIn("Waits on Write the FFT kernel : Kernel is wrong for odd sizes", streams)
-        self.assertRegex(streams, r"Training Waiting on you inferred .*No milestones reported")
-        needs = section(html, "Needs you")
-        self.assertIn("Needs you (2)", needs)
-        self.assertEqual(
-            re.findall(r'data-open="(.*?)"', needs), ["thread:cuda-fft", "item:e17"]
-        )
-        self.assertIn("You accepted REQ-01: Keep SGD", words(needs))
-        changes = words(section(html, "Since last visit"))
-        self.assertIn("11 updates, 2 changed files", changes)
-        self.assertIn("12-hour training run: Loss 0.31", changes)
-        self.assertIn("6 earlier updates", changes)
-        self.assertIn("code version unknown", words(section(html, "Briefings")))
+        text = words(html)
+        self.assertIn("Benchmarking is blocked. Two decisions need you.", text)
+        self.assertIn("11 updates", text)
+        self.assertEqual(decisions(html), ["thread:cuda-fft", "item:e17"])
+        # Both decisions are pinned to the moment they were reported.
+        self.assertEqual(html.count('class="mark pin"'), 2)
+        self.assertIn("You agreed on (REQ-01) Keep SGD", text)
+        self.assertIn('data-blocked="bench-gpu"', html)
+        self.assertIn("8,160 tokens for implementation", html)
 
-    def test_attention_is_merged_without_repeats(self):
+    def test_code_joins_the_report_about_it(self):
         project = example()
-        decision = next(item for item in project["items"] if item["id"] == "e09")
-        decision.update(needs_you=True, review=dict(UNREVIEWED, state="accepted", freshness="stale"))
-        project["targets"] = [target("main"), target("fft"), target("old") | {"needs_you": False}]
+        report = next(item for item in project["items"] if item["id"] == "e17")
+        report["files"] = [dict(path="train.py", worktree="main", hash="h", evidence="unchanged")]
+        project["targets"] = [target("main")]
+        html = draw(project)
+        self.assertEqual(decisions(html), ["thread:cuda-fft", "item:e17"])
+        self.assertIn("This also changed train() in train.py , which you marked", words(html))
+        # Other worktrees are not covered by that report. Old reviews and proposals need the user too.
+        project["targets"].append(target("fft"))
         project["requirements"][0]["proposals"] = [
             dict(id="e30", kind="constraint", text="Allow AdamW", base_version=1, agent="lead",
                  at="2026-12-31T08:30:00Z", outdated=False, basis="reported", sources=[])
         ]  # fmt: skip
-        needs = section(draw(project), "Needs you")
+        report["review"] = dict(UNREVIEWED, state="accepted", freshness="stale")
+        html = draw(project)
         self.assertEqual(
-            re.findall(r'data-open="(.*?)"', needs),
-            ["thread:cuda-fft", "item:e17", "target:loop", "requirement:REQ-01"],
+            decisions(html), ["thread:cuda-fft", "item:e17", "target:loop", "requirement:REQ-01"]
         )
-        self.assertIn("changed since your review (accepted)", needs)
-        self.assertIn("Worktrees: main, fft", needs)
+        self.assertIn("Changed since you marked it “accepted”.", html)
+        self.assertIn("Changed in main and fft.", html)
 
     def test_overdue_experiment_and_lost_worktree_without_a_coordinator(self):
         project = example()
@@ -101,31 +117,37 @@ class Overview(unittest.TestCase):
             dict(worktree="fft", path=None, status=None, basis="unknown")
         ]
         html = draw(project)
-        self.assertIn("Overdue", section(html, "Briefings"))
-        self.assertNotIn("Coordinator", html)
-        self.assertIn("0 changed files, 1 worktree not compared", html)
+        self.assertIn("overdue", html)
+        self.assertIn("0 files changed", html)
         self.assertIn("Worktree fft could not be compared", html)
 
     def test_solo_and_first_visit(self):
         project = example()
-        for name in ("workstreams", "milestones", "threads", "experiments", "items", "requirements"):
+        for name in ("workstreams", "milestones", "threads", "experiments", "items", "requirements", "targets", "skills"):
             project[name] = []
         project.update(coordinator=None, visit=None, events={})
         project["changes"] = dict(since=None, events=[], files=[])
+        project["tests"].update(reports=[], changed_files=[])
+        project["tokens"] = dict(total=UNKNOWN, by_agent=[], by_thread=[], by_phase=[])
         project["runs"] = [
-            dict(id="r1", task="Speed up", started=None, finished=None, thread=None, worktree="main")
+            dict(id="r1", task="Speed up", started="2026-12-31T08:00:00Z", finished=None, thread=None, worktree="main")
         ]
-        file = dict(path="a.py", status="modified", added=1, removed=6, tags=["outside scope"], functions=None)
+        file = dict(path="a.py", status="modified", added=1, removed=6, tags=[], functions=None)
         text = words(draw(project, dict(files=[file], finished=None, unavailable=None)))
-        self.assertTrue(text.startswith("Current work Speed up started Unknown"), text)
-        self.assertIn("a.py modified · +1 −6 · outside scope", text)
-        self.assertIn("Nothing needs your decision. No agent has reported anything.", text)
-        self.assertIn("First visit.", text)
-        for hidden in ("Workstreams", "Briefings"):
+        self.assertTrue(text.startswith("Speed up Nothing is blocked or waiting for you."), text)
+        self.assertIn("This is your first visit.", text)
+        self.assertIn("a.py +1 −6", text)
+        # Nothing is said about data nobody reported, least of all a zero.
+        for hidden in ("tokens", "What was checked", "milestone"):
             self.assertNotIn(hidden, text)
-        self.assertIn("Changed files unknown. No answer", words(draw(project)))
-        project["runs"] = []
-        self.assertTrue(words(draw(project)).startswith("Needs you (0)"))
+
+    def test_zero_tokens_are_not_unknown(self):
+        project = example()
+        project["tokens"] = dict(total=dict(UNKNOWN, value=0, basis="reported"), by_thread=[],
+                                 by_agent=[dict(key="bot", value=0)], by_phase=[dict(key=None, value=0)])  # fmt: skip
+        text = words(draw(project))
+        self.assertIn("0 tokens reported", text)
+        self.assertIn("No phase given 0", text)
 
     def test_project_text_is_escaped(self):
         def poison(value, key=None):
@@ -142,8 +164,8 @@ class Overview(unittest.TestCase):
         project["threads"][1]["next_action"] = "Next"
         project = poison(project)
         file = poison(dict(path="a", status="b", added=1, removed=0, tags=[], functions=["<img>"]))
-        solo = dict(project, workstreams=[], milestones=[])
-        for html in (draw(project), draw(solo, dict(files=[file], finished=None, unavailable=None))):
+        solo = dict(project, workstreams=[], milestones=[], threads=[], visit=None)
+        for html in (draw(project), draw(solo, dict(files=[file], finished=None, unavailable=None, diff="a\nb\n+<img>"))):
             self.assertNotIn("<img", html)
             self.assertIn("&lt;img src=x&gt;&quot;&#39;", html)
 

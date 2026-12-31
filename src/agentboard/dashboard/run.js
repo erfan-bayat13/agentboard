@@ -4,7 +4,7 @@ const escape = s => String(s).replace(/[&<>"']/g, c => ({
 })[c]);
 const number = n => n == null ? 'Unknown' : n.toLocaleString();
 const time = t => new Date(t).toLocaleTimeString();
-let data, tab = 0;
+let data, tab = 0, latest = 0;
 const badge = s => '<small>' + escape(s) + '</small>';
 const empty = s => '<p class="empty">' + s + '</p>';
 
@@ -21,8 +21,8 @@ function diff(file, open = false) {
 
 function itemCard(item, index) {
   const {review} = item;
-  const label = item.agent ? item.agent + ' · ' + item.type :
-    item.source === 'coverage' ? 'Reporting gap' : 'Observed · Git';
+  const label = item.agent ? item.agent + ', ' + item.type :
+    item.source === 'coverage' ? 'Reporting gap' : 'Measured from Git';
   return `<article>
     <div class="row"><small>${escape(label)}</small><span class="status ${review.state === 'pending' ? 'amber' : ''}">${escape(review.state)}</span></div>
     <h3>${escape(item.summary)}</h3>
@@ -36,12 +36,12 @@ function itemCard(item, index) {
 
 function renderList() {
   const pending = data.items.filter(i => i.review.state === 'pending').length;
-  $('nav').innerHTML = [`Review · ${pending} pending`, `Files · ${data.files.length}`, `Timeline · ${data.events.length}`]
+  $('main nav').innerHTML = [`Review (${pending} pending)`, `Files (${data.files.length})`, `Timeline (${data.events.length})`]
     .map((label,i) => `<button aria-pressed="${tab === i}" data-tab="${i}">${label}</button>`).join('');
   let content;
   if (tab === 0) content = data.items.map(itemCard).join('') || empty('No review items. Check Files for observed changes.');
   if (tab === 1) content = data.files.map(f => `<article>${[f.status,...f.tags].map(badge).join('')}
-    ${f.functions?.length ? '<p>Changed functions · ' + escape(f.functions.join(', ')) + '</p>' : ''}
+    ${f.functions?.length ? '<p>Changed functions: ' + escape(f.functions.join(', ')) + '</p>' : ''}
     ${diff(f)}</article>`).join('') || empty(data.unavailable ? 'Changes unknown.' : 'No changes since the run started.');
   if (tab === 2) content = data.events.map(e => {
     const target = e.item && data.items.find(i => i.id === e.item);
@@ -54,10 +54,10 @@ function renderList() {
 
 function render() {
   const run = data.runs.find(r => r.id === data.run);
-  $('#project').textContent = data.demo ? 'Demo / training-lab' : data.project;
-  $('#runs').innerHTML = data.runs.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${r.id} · ${escape(r.task)}</option>`).join('');
+  $('#project').textContent = data.project + (data.demo ? ' (demo)' : '');
+  $('#runs').innerHTML = data.runs.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${escape(r.task)}</option>`).join('');
   const seconds = Math.floor(((data.finished ? Date.parse(data.finished) : Date.now()) - Date.parse(run.started))/1000);
-  $('#intro').innerHTML = `<div class="row">${badge(data.finished ? 'Finished' : 'In progress')} Run ${run.id} · ${new Date(run.started).toLocaleString()} · ${Math.floor(seconds/60)}m ${seconds%60}s</div>
+  $('#intro').innerHTML = `<div class="row">${badge(data.finished ? 'Finished' : 'In progress')} Run ${run.id}, started ${new Date(run.started).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}, ${seconds < 3600 ? '' : Math.floor(seconds/3600) + ' h '}${Math.floor(seconds/60)%60} min</div>
     <h1>${escape(run.task)}</h1>Scope &nbsp; ${data.scope.map(badge).join('') || 'Unspecified'}`;
   const usage = data.events.filter(e => e.type === 'usage');
   const used = data.events.filter(e => e.type === 'skill').map(e => e.summary);
@@ -65,27 +65,36 @@ function render() {
   const tests = data.events.filter(e => e.type === 'test');
   $('aside').innerHTML = `<article class="dark"><div class="row">Reported tokens</div>
     <h2>${number(data.tokens)}</h2>
-    ${usage.map(e => `<div class="row">${escape(e.summary)} · ${escape(e.agent)}<strong>${number(e.tokens)}</strong></div>
+    ${usage.map(e => `<div class="row">${escape(e.summary)}, ${escape(e.agent)}<strong>${number(e.tokens)}</strong></div>
     <progress max="${data.tokens || 1}" value="${e.tokens}"></progress>`).join('')}
     <footer>Only reported usage is counted.</footer></article>
     <article><h4>Skills</h4>${skills.map(s => `<p class="row">${escape(s)}<span class="status ${used.includes(s) ? '' : 'amber'}">${used.includes(s) ? 'Reported' : 'Unconfirmed'}</span></p>`).join('') || 'Unknown'}
-    <hr><h4>Reported tests</h4>${tests.map(e => `<p>${escape(e.agent)} · ${escape(e.summary)}</p>`).join('') || 'Unknown'}</article>
-    <article><h4>Working tree · ${data.files.length} changed</h4>
+    <hr><h4>Reported tests</h4>${tests.map(e => `<p>${escape(e.agent)}: ${escape(e.summary)}</p>`).join('') || 'Unknown'}</article>
+    <article><h4>${data.files.length} changed ${data.files.length === 1 ? 'file' : 'files'}</h4>
     ${data.files.slice(0,6).map(f => `<p class="row">${escape(f.path)}<span>${f.status}</span></p>`).join('')}
     <footer>Compared with the start snapshot. Changes may come from any contributor.</footer></article>`;
   renderList();
 }
 
-async function load(run = '') {
+async function load(run = '', saved) {
+  const turn = ++latest;
   try {
     const response = await fetch('/data?' + run);
     const next = await response.json();
+    if (turn !== latest) return;
     if (next.error) throw Error(next.error);
+    // Keep unsaved text, for example when a restarted server refused it.
+    const typed = data?.run === next.run ? [...document.querySelectorAll('#list form')].map(form => [data.items[form.dataset.index]?.id,
+      form.querySelector('select').value, form.querySelector('input')]).filter(([id,, input]) => id !== saved && input.value !== input.defaultValue) : [];
     data = next;
     data.items.sort((a,b) => Number(b.type === "assessment") - Number(a.type === "assessment"));
     render();
+    for (const [id, state, input] of typed) {
+      const form = $(`#list form[data-index="${data.items.findIndex(item => item.id === id)}"]`);
+      if (form) { form.querySelector('select').value = state; form.querySelector('input').value = input.value; }
+    }
     $('#error').textContent = data.unavailable || '';
-  } catch (e) { $('#error').textContent = e.message; }
+  } catch (e) { if (turn === latest) $('#error').textContent = e.message; }
 }
 $('nav').onclick = e => {
   if (e.target.dataset.tab != null) { tab = Number(e.target.dataset.tab); renderList(); }
@@ -98,7 +107,7 @@ $('#list').onsubmit = async e => {
     const response = await fetch('/review', {method:'POST', headers:{'X-Board':data.csrf,'Content-Type':'application/json'},
       body:JSON.stringify({run:data.run, item, state:form.querySelector('select').value, note:form.querySelector('input').value})});
     if (!response.ok) throw Error('Could not save. Refresh and check whether the evidence changed.');
-    await load(data.run);
+    await load(data.run, item);
   } catch (err) { $('#error').textContent = err.message; }
 };
 $('#runs').onchange = e => load(e.target.value);

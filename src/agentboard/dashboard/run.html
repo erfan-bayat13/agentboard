@@ -2,12 +2,13 @@
 <html lang="en" class="run">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentBoard · Run review</title>
+<title>Runs</title>
 <link rel="stylesheet" href="/board.css">
 <script defer src="/run.js"></script>
-<header><div class="wrap row"><strong><i></i>AgentBoard</strong><a href="/">Project</a><span id="project"></span>
-<select id="runs" aria-label="Choose run"></select><button id="refresh">↻ Refresh</button></div></header>
-<main class="wrap">
+<header class="top"><div class="wide row"><span id="project"></span>
+<nav aria-label="Pages"><a href="/">Board</a><a href="/run" aria-current="page">Runs</a></nav>
+<select id="runs" aria-label="Choose run"></select><button id="refresh">Refresh</button></div></header>
+<main class="wide">
 <p id="error" role="alert"></p>
 <div id="intro"></div>
 <div class="layout"><section><nav></nav><div id="list"></div></section><aside></aside></div>

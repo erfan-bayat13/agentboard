@@ -52,7 +52,7 @@ class Assets(unittest.TestCase):
         for path in [*SCRIPTS, *DASHBOARD.rglob("*.css")]:
             source = path.read_text()
             with self.subTest(path=path.name):
-                self.assertNotRegex(source, r"https?://|@import|url\(")
+                self.assertNotRegex(source, r"https?://|@import|url\((?!/)")
                 self.assertNotRegex(source, r"\sstyle=|\son\w+=[\"']|\beval\(|new Function")
                 self.assertNotIn("on track", source.lower())
                 for name in re.findall(r"(?:from|import) '/([\w/.-]+)'", source):

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .history import ID, modern, validate
 from .history import REVIEW_STATES as STATES
-from .repository import changes, snapshot
+from .repository import UNREADABLE, changes, snapshot
 
 
 def now():
@@ -182,10 +182,9 @@ class Board:
 
     def root_of(self, worktree):
         """The folder of a worktree, or None if it no longer exists."""
-        if worktree == self.worktree:
-            return self.root
         if worktree == "main":
-            return self.main_root if self.main_root.is_dir() else None
+            root = self.root if self.worktree == "main" else self.main_root
+            return root if root.is_dir() else None
         admin = self.git_dir / "worktrees" / worktree.removeprefix("linked/")
         try:
             pointer = (admin / "gitdir").read_text().rstrip("\n")
@@ -254,7 +253,7 @@ class Board:
         if not files or not root:
             return {}
         seen = snapshot(root, set(files))
-        result = {path: entry["hash"] for path, entry in seen.items()}
+        result = {p: e["hash"] for p, e in seen.items() if e["hash"] != UNREADABLE}
         for path in files:
             target = root / path
             inside = target.parent.resolve().is_relative_to(root.resolve())

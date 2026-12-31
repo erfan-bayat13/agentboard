@@ -18,6 +18,7 @@ MANIFESTS = {
 }
 MAX_TEXT = 256 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
+UNREADABLE = "unreadable"  # stands in for the hash of a file that cannot be read
 
 
 def snapshot(root, only=None):
@@ -41,7 +42,7 @@ def snapshot(root, only=None):
         rel = os.fsdecode(name)
         if only is not None and rel not in only:
             continue
-        path = root / rel
+        path, info = root / rel, None
         if not path.parent.resolve().is_relative_to(root):
             continue
         try:
@@ -57,7 +58,10 @@ def snapshot(root, only=None):
                 digest = hashlib.sha256(raw)
                 for chunk in iter(lambda: stream.read(65536), b""):
                     digest.update(chunk)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            files[rel] = dict(hash=UNREADABLE, mode=info.st_mode if info else 0)
             continue
         entry = files[rel] = dict(hash=digest.hexdigest(), mode=info.st_mode)
         if len(raw) <= min(MAX_TEXT, remaining) and b"\0" not in raw:
