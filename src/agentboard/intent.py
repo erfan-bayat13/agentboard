@@ -171,7 +171,7 @@ def cited_files(record, trees):
 def citation(ref):
     """Split `requirement:REQ-01@1`. The version is None if it cannot be read."""
     name, _, version = ref.removeprefix("requirement:").partition("@")
-    return name, int(version) if version.isdecimal() else None
+    return name, int(version) if version.isdecimal() and len(version) < 10 else None
 
 
 def citations_current(cited, accepted):

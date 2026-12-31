@@ -1,0 +1,104 @@
+"""The full `GET /project` response, composed from one reading of the store and files.
+
+The rules are in docs/dev/contract.md. The response names files and hashes but
+never holds their contents or diffs.
+"""
+
+from types import SimpleNamespace
+
+from . import board as storage
+from . import briefing, intent, telemetry, verification, watchlist
+from .history import REVIEW_STATES, fold, hashes, tree_digest
+
+
+def read(board):
+    """Collect everything one response needs.
+
+    Records come before files. A record that arrives in between is missing from
+    both `as_of` and the page, so marking the page as seen cannot hide it. Runs
+    come after records and before evidence, so every link can be resolved.
+    """
+    visit = board.last_visit()
+    records = board.records()
+    runs = board.runs()
+    trees = board.trees()
+    evidence = board.evidence(trees)
+    state = fold(records, runs)
+    return SimpleNamespace(
+        visit=visit, records=records, runs=runs, trees=trees, evidence=evidence,
+        state=state, items=items(records, runs, state, evidence, trees),
+    )  # fmt: skip
+
+
+def items(records, runs, state, evidence, trees):
+    """Reports and questions, newest event first. Then scope warnings and reporting
+    gaps, newest run first, because no event says when those arose."""
+    return (
+        intent.items(records, runs, state, evidence, trees)
+        + watchlist.scope_items(records, runs, evidence)
+        + watchlist.gap_items(records, runs, evidence)
+    )
+
+
+def project(board, now=None):
+    return compose(board, read(board), now)
+
+
+def compose(board, view, now=None):
+    """Build the response. `now` is an ISO 8601 time, by default the current one."""
+    now = now or storage.now()
+    records, runs, state = view.records, view.runs, view.state
+    trees, evidence, visit = view.trees, view.evidence, view.visit
+    response = dict(
+        v=1,
+        project=dict(name=board.main_root.name),
+        generated_at=now,
+        as_of=dict(
+            seq=records[-1]["seq"] if records else 0, tree=tree_digest(hashes(trees))
+        ),
+        visit=visit
+        and dict(
+            at=visit["at"],
+            through_seq=visit["through_seq"],
+            tree=tree_digest(visit["trees"]),
+        ),
+        coordinator=briefing.coordinator(records),
+        workstreams=briefing.workstreams(state, view.items),
+        milestones=briefing.milestones(state),
+        threads=briefing.threads(state, telemetry.thread_tokens(records, runs, state)),
+        experiments=briefing.experiments(state, now),
+        runs=[
+            dict(
+                id=run["id"], task=run["task"], started=run["started"],
+                finished=evidence[run["id"]]["finished"],
+                thread=run["thread"], worktree=run["worktree"],
+            )
+            for run in runs
+        ],
+        requirements=intent.requirements(records),
+        items=view.items,
+        changes=briefing.changes(records, visit, trees, evidence, runs),
+        targets=watchlist.targets(records, trees, evidence),
+        skills=telemetry.skills(records, runs, state, evidence),
+        tests=verification.tests(records, runs, evidence),
+        tokens=telemetry.tokens(records, runs, state),
+        events={},
+        warnings=board.warnings(),
+        states=REVIEW_STATES,
+    )  # fmt: skip
+    # Resolving a reference can add an event that refers to another one.
+    wanted = set()
+    while new := set(references(response)) - wanted:
+        wanted |= new
+        response["events"] = briefing.events(records, runs, state, wanted)
+    return response
+
+
+def references(value):
+    """The ID in every `event:` reference, wherever it appears."""
+    if isinstance(value, str):
+        if value.startswith("event:"):
+            yield value.removeprefix("event:")
+    elif isinstance(value, (dict, list, tuple)):
+        for child in value.values() if isinstance(value, dict) else value:
+            yield from references(child)

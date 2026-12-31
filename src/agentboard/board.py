@@ -88,6 +88,7 @@ class Board:
         self.worktree = "main" if own == self.git_dir else linked_name(own.name)
         first = git("worktree", "list", "--porcelain").splitlines()[0]
         self.main_root = Path(first.removeprefix("worktree "))
+        self.settled = {}  # evidence of finished runs
         self.prepare()
         self.copy_old_stores()
 
@@ -309,7 +310,11 @@ class Board:
         return {name: snapshot(root) for name, root in roots.items() if root}
 
     def evidence(self, trees):
-        """Compare each run with its baseline, oldest first. Unavailable runs have None for current."""
+        """Compare each run with its baseline, oldest first.
+
+        Unavailable runs have None for current. A finished run never changes, so its
+        result is kept in memory.
+        """
         with self.connect() as db:
             rows = db.execute(
                 """SELECT runs.*, (SELECT json_extract(body,'$.snapshot') FROM records
@@ -321,6 +326,9 @@ class Board:
             ).fetchall()
         result = {}
         for row in rows:
+            if row["id"] in self.settled:
+                result[row["id"]] = self.settled[row["id"]]
+                continue
             before = json.loads(row["baseline"])
             after = json.loads(row["final"]) if row["final"] else trees.get(row["worktree"])
             files, items = [], []
@@ -331,6 +339,8 @@ class Board:
                 finished=row["finished"], skills=json.loads(row["skills"]),
                 worktree=row["worktree"],
             )  # fmt: skip
+            if row["final"]:
+                self.settled[row["id"]] = result[row["id"]]
         return result
 
     def save_visit(self, through_seq, trees, at=None):

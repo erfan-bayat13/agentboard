@@ -143,9 +143,12 @@ def validate(body):
             "skill", "text", "proposal", "path", "version", "selected_version", "item",
         ) and not isinstance(value, str):  # fmt: skip
             raise ValueError(f"{field} must be text")
-    if not all(map(text_blocker, body.get("blocked_by") or [])):
-        raise ValueError("Each blocked_by entry needs a ref")
-    remove = body.get("remove") or {}
+    blockers = body.get("blocked_by")
+    if blockers is not None and not (
+        isinstance(blockers, list) and all(map(text_blocker, blockers))
+    ):
+        raise ValueError("blocked_by must be a list of entries with a ref")
+    remove = {} if body.get("remove") is None else body["remove"]
     if not isinstance(remove, dict) or not all(
         field in FIELDS[kind] & {"workstreams", "blocked_by"}
         and isinstance(values, list)

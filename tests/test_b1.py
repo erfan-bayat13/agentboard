@@ -274,6 +274,13 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(data["items"], [])
         self.assertEqual(data["events"][0]["file"], "train.py")
 
+    def test_finished_runs_are_compared_once(self):
+        board = Board(self.root)
+        run = board.start("Check")
+        self.assertIsNot(*(board.evidence(board.trees())[run] for _ in range(2)))
+        board.finish(run)
+        self.assertIs(*(board.evidence(board.trees())[run] for _ in range(2)))
+
     def test_invalid_events_are_rejected(self):
         bad = [
             event("requirement_decision", proposal="p", state="accepted"),
@@ -286,6 +293,9 @@ class StorageTest(unittest.TestCase):
             event("progress", summary="x", files="train.py"),
             event("progress", agent=" ", summary="x"),
             event("milestone", milestone="m", blocked_by=["thread:t"]),
+            event("milestone", milestone="m", blocked_by={}),
+            event("milestone", milestone="m", blocked_by=5),
+            event("milestone", milestone="m", remove=[]),
             dict(event("progress", summary="x"), source="human"),
         ]
         for body in bad:
