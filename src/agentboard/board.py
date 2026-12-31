@@ -9,7 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .history import ID, modern, validate
+from . import intent, watchlist
+from .history import ID, Conflict, answers, check_seen, modern, review_status, validate
 from .history import REVIEW_STATES as STATES
 from .repository import UNREADABLE, changes, last_commit, snapshot
 
@@ -424,17 +425,28 @@ class Board:
         body = dict(v=1, type="finish", source="observed", snapshot=snapshot(root))
         self.append(run, body, key, at)
 
-    def review(self, run, item, state, note, version=None):
+    def review(self, run, item, state, note, version=None, seen=None):
+        """Store a review of an item as this run shows it. A finished run is frozen.
+
+        The server always passes the version its page showed. Without one nothing is
+        compared, and the review counts as given for an unknown version.
+        """
         if state not in STATES or not isinstance(note, str):
             raise ValueError("Invalid review")
-        if item not in {i["id"] for i in self.read(run)["items"]}:
+        found = next((i for i in self.read(run)["items"] if i["id"] == item), None)
+        if not found:
+            if item.startswith(("scope/", "skill/")):
+                raise Conflict("This item is no longer open")
             raise ValueError("Unknown review item")
         body = dict(
             v=1, type="review", source="review", item=item, state=state, summary=note
         )
         if version is not None:
+            if version != found["version"]:
+                raise Conflict("The evidence changed since this page was loaded")
+            check_seen(found["answers"], seen)
             body["version"] = version
-        self.append(run, body)
+        return self.append(run, body)
 
     def read(self, key=None):
         runs = self.runs()
@@ -452,12 +464,14 @@ class Board:
                 )
             ]
         end = next((e for e in events if e["type"] == "finish"), None)
+        records = self.records()
         root = self.root_of(row["worktree"])
         scope, skills = json.loads(row["scope"]), json.loads(row["skills"])
-        files, items, unavailable = [], [], None
+        files, items, unavailable, trees = [], [], None, {}
         if end or root:
             current = end.pop("snapshot") if end else snapshot(root)
             files, items = changes(json.loads(row["baseline"]), current, scope)
+            trees = {row["worktree"]: current}
         else:
             unavailable = "The worktree of this run was removed. Its changes are unknown."
         used = {e["summary"] for e in events if e["type"] == "skill"}
@@ -470,14 +484,18 @@ class Board:
                         summary=f"No usage reported for {skill}",
                     )
                 )
-        reviews = {}
+        # The version and the answers of an item are calculated as on the board.
+        for item in items:
+            item["version"] = version = watchlist.shared_version(item["id"])
+            item["review"] = review_status(version, records, item=item["id"])
+            item["answers"] = answers(version, records, item=item["id"])
+        reports = {r["id"]: r for r in records}
+        accepted = intent.accepted_versions(records)
         for e in events:
             if e["type"] in ("assessment", "decision"):
-                items.append(e.copy())
-            if e["type"] == "review" and e.get("item"):
-                reviews[e["item"]] = e
-        for item in items:
-            item["review"] = reviews.get(item["id"], {"state": "pending"})
+                shown, _ = intent.standing(reports[e["id"]], trees, accepted, records)
+                del shown["files"]
+                items.append(e | shown)
         usage = [e["tokens"] for e in events if e["type"] == "usage"]
         return dict(
             project=self.main_root.name,

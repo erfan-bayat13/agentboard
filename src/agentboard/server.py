@@ -11,7 +11,7 @@ from urllib.parse import parse_qs
 
 from . import intent, overview, watchlist
 from .board import encode
-from .history import Conflict, hashes
+from .history import Conflict, answers, check_seen, hashes
 from .repository import snapshot
 
 HERE = Path(__file__).resolve().parent / "dashboard"
@@ -91,39 +91,44 @@ class Api:
 
     def review(self, data):
         state, note = text_field(data, "state"), text_field(data, "note", "")
-        if "version" not in data and "target" not in data:  # the run page
+        version, seen = text_field(data, "version"), data.get("seen")
+        if seen is not None and not isinstance(seen, str):
+            raise ValueError("seen must be the ID of a review")
+        if "run" in data:  # the run page, which can show frozen evidence
             run, item = text_field(data, "run"), text_field(data, "item")
-            self.board.review(run, item, state, note)
-            return {}
+            return dict(id=self.board.review(run, item, state, note, version, seen))
         if ("item" in data) == ("target" in data):
             raise ValueError("Review one item or one target")
         body = dict(v=2, type="review", source="human", state=state, summary=note)
-        body["version"] = text_field(data, "version")
+        body["version"] = version
         if "target" in data:
             body["target"] = text_field(data, "target")
             body["worktree"] = text_field(data, "worktree")
             current = self.code(body["target"], body["worktree"])["version"]
+            subject = dict(target=body["target"], worktree=body["worktree"])
+            given = answers(current, self.board.records(), **subject)
         else:
             body["item"] = text_field(data, "item")
             view = overview.read(self.board)
             if body["item"].startswith("task/"):
-                return self.accept(body, view)
+                return self.accept(body, view, seen)
             item = next((i for i in view.items if i["id"] == body["item"]), None)
             if not item:
                 # Scope warnings and questions disappear when their evidence changes.
                 known = {r["id"] for r in view.records}
-                if body["item"] in known or body["item"].startswith(("scope/", "finding/")):
+                if body["item"] in known or body["item"].startswith(("scope/", "skill/", "finding/")):
                     raise Conflict("This item is no longer open")
                 raise ValueError("Unknown review item")
-            current = item["version"]
+            current, given = item["version"], item["answers"]
             # Link the run only if its own page lists the item. An inferred run does not.
             if item["run"]["basis"] in ("reported", "observed"):
                 body["run"] = item["run"]["value"]
         if body["version"] != current:
             raise Conflict("The evidence changed since this page was loaded")
+        check_seen(given, seen)
         return dict(id=self.board.record(body))
 
-    def accept(self, body, view):
+    def accept(self, body, view, seen):
         """Accept a whole task, or take that back."""
         found = overview.proofs(view)
         task = next((t for t in found if "task/" + str(t["run"]) == body["item"]), None)
@@ -133,6 +138,7 @@ class Api:
             raise Conflict("Review the decisions and warnings of this task first")
         if body["version"] != task["acceptance"]["version"]:
             raise Conflict("The code changed since this page was loaded")
+        check_seen(task["acceptance"]["answers"], seen)
         return dict(id=self.board.record(body))
 
     def intent(self, data):

@@ -6,7 +6,7 @@ Everything here is pure. The rules are in docs/dev/contract.md.
 import hashlib
 import json
 
-from .history import Conflict, claim, moment, review_status, shown_at, thread_of
+from .history import Conflict, answers, claim, moment, review_status, shown_at, thread_of
 from .repository import UNREADABLE
 
 
@@ -77,9 +77,26 @@ def check_decision(records, proposal, state):
     raise ValueError("Unknown or already decided proposal")
 
 
+def accepted_versions(records):
+    return {r["id"]: r["accepted"]["version"] for r in requirements(records) if r["accepted"]}
+
+
+def standing(record, trees, accepted, reviews):
+    """The evidence of one report in these files and what the user said about it, and
+    whether all of its files can be compared."""
+    files = cited_files(record, trees)
+    version = item_version(record["id"], files, record["body"].get("requirements") or [], accepted)
+    review = review_status(version, reviews, item=record["id"])
+    measured = all(measurable(record, path, trees) for path in record["body"].get("files") or [])
+    if not measured and review["freshness"] != "none":
+        review["freshness"] = "unknown"
+    given = answers(version, reviews, item=record["id"])
+    return dict(files=files, version=version, review=review, answers=given), measured
+
+
 def items(records, runs, state, evidence, trees):
     """Assessments, decisions and open questions, newest event first."""
-    accepted = {r["id"]: r["accepted"]["version"] for r in requirements(records) if r["accepted"]}
+    accepted = accepted_versions(records)
     reviews = [r for r in records if r["body"]["type"] == "review"]
     by_id = {r["id"]: r for r in records}
     run_threads = {run["id"]: run["thread"] for run in runs}
@@ -91,12 +108,8 @@ def items(records, runs, state, evidence, trees):
         kind = "question" if body["type"] == "thread" else body["type"]
         thread = thread_of(body, run_threads, state["experiment"])
         cited = body.get("requirements") or []
-        files = cited_files(record, trees)
-        version = item_version(record["id"], files, cited, accepted)
-        review = review_status(version, reviews, item=record["id"])
-        measured = all(measurable(record, path, trees) for path in body.get("files") or [])
-        if not measured and review["freshness"] != "none":
-            review["freshness"] = "unknown"
+        shown, measured = standing(record, trees, accepted, reviews)
+        review = shown["review"]
         # Reports from before verdicts existed count as unclear.
         if kind == "question":
             asks = state["thread"][body["thread"]]["waiting_on"] == "you"
@@ -116,9 +129,7 @@ def items(records, runs, state, evidence, trees):
                 verdict=body.get("verdict"),
                 requirements=cited,
                 requirement_current=citations_current(cited, accepted),
-                files=files,
-                version=version,
-                review=review,
+                **shown,
                 basis="reported",
                 sources=["event:" + record["id"]],
             )

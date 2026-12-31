@@ -235,7 +235,8 @@ class ProofTest(Repository):
     def review(self, state, versioned=True):
         for item in project(self.board)["items"]:
             if item["kind"] in ("decision", "assessment"):
-                self.board.review(self.run_id, item["id"], state, "", versioned and item["version"] or None)
+                last = item["answers"][0]["id"] if item["answers"] else None
+                self.board.review(self.run_id, item["id"], state, "", versioned and item["version"] or None, last)
 
     def test_claims_prove_nothing(self):
         states, task = self.steps()
@@ -264,8 +265,9 @@ class ProofTest(Repository):
 
         def answer(state, version=None):
             whole = self.steps()[1]["acceptance"]
+            last = whole["answers"][0]["id"] if whole["answers"] else None
             data = dict(item=whole["item"], version=version or whole["version"], state=state)
-            return accept(data)
+            return accept(data | dict(seen=last))
 
         with self.assertRaises(Conflict):
             answer("accepted", "old")

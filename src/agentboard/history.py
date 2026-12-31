@@ -325,12 +325,46 @@ def review_status(version, records, item=None, target=None, worktree="main"):
             latest = body
     if not latest:
         return dict(state="pending", freshness="none", note=None)
-    if item and item.startswith("scope/"):
-        freshness = "current"
-    elif not latest.get("version"):
-        freshness = "unknown"
-    else:
-        freshness = "current" if latest["version"] == version else "stale"
     return dict(
-        state=latest["state"], freshness=freshness, note=latest.get("summary")
+        state=latest["state"], freshness=freshness(version, latest), note=latest.get("summary")
     )
+
+
+def freshness(version, review):
+    """Whether one review describes this version. A scope ID already fixes the content."""
+    if (review.get("item") or "").startswith("scope/"):
+        return "current"
+    if not review.get("version"):
+        return "unknown"
+    return "current" if review["version"] == version else "stale"
+
+
+def answers(version, records, item=None, target=None, worktree="main"):
+    """Every review of one item or target, newest first.
+
+    A review of a target in another worktree is listed if it was about this version,
+    because an acceptance there counts here too.
+    """
+    found = []
+    for record in records:
+        body = record["body"]
+        if body["type"] != "review" or body.get("item") != item or body.get("target") != target:
+            continue
+        place = (body.get("worktree") or "main") if target else None
+        if target and place != worktree and body.get("version") != version:
+            continue
+        found.append(
+            dict(
+                id=record["id"], state=body["state"], freshness=freshness(version, body),
+                note=body.get("summary"), at=record["received_at"], run=body.get("run"),
+                worktree=place,
+            )
+        )  # fmt: skip
+    return found[::-1]
+
+
+def check_seen(found, seen):
+    """Refuse a review from a page that did not show the latest answer."""
+    if found and found[0]["id"] != seen:
+        state = found[0]["state"]
+        raise Conflict(f"Another answer was saved since this page was loaded: “{state}”")

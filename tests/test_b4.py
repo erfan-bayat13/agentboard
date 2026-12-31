@@ -285,7 +285,7 @@ class ItemTest(unittest.TestCase):
             item.keys(),
             set(
                 "id kind thread run about needs_you summary verdict requirements"
-                " requirement_current files version review basis sources".split()
+                " requirement_current files version review answers basis sources".split()
             ),
         )
 

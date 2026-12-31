@@ -6,7 +6,7 @@ The user agreed on 2026-12-31 that linked worktrees share one project (Q1), and 
 
 ## Summary
 
-- Add one read endpoint, `GET /project`. It answers "what is the state of the project?" The existing `GET /data` keeps answering "what happened in this run?" and does not change.
+- Add one read endpoint, `GET /project`. It answers "what is the state of the project?" The existing `GET /data` keeps answering "what happened in this run?".
 - Everything except Git evidence comes from one append-only event sequence. Workstreams, milestones, threads, experiments and requirements are computed from it.
 - Agents are labels on events. They own nothing, so a thread or experiment survives any agent, session or provider.
 - Each claim says how it is known. A missing value is `null` with basis `unknown`, never zero.
@@ -173,7 +173,7 @@ There is no "on track" value (AB-015), because the absence of reported problems 
 
 ### Critical code
 
-Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `needs_you`, `basis` and `sources`. `selected_version` is the version recorded when the user selected the code.
+Each entry in `targets` has `id`, `worktree`, `path`, `selector`, `status`, `version`, `selected_version`, `review`, `answers`, `needs_you`, `basis` and `sources`. `selected_version` is the version recorded when the user selected the code.
 
 Every change to selected code needs you, including code never reviewed (AB-010). `needs_you` is therefore true when `version` differs from the last reviewed version, or from `selected_version` if there is no review. Unchanged code does not need you.
 
@@ -222,7 +222,7 @@ requirement:REQ-01@1  <- cited by <-  assessment event  -> files[] {path, hash}
 
 - **Acceptance.** A proposal names the `base_version` it amends, or `null` for a new requirement. Accepting it creates the next version. If another version was accepted first, the server answers 409 and the proposal stays open. Old versions are never edited or removed. An agent can only propose. Each open proposal has `id`, `kind`, `text`, `base_version`, `agent`, `at`, `outdated`, `basis` and `sources`.
 - **Assessments** cite an exact requirement version. After an amendment the old assessment still points to `@1` and gets `requirement_current: false`. It is not silently re-evaluated.
-- **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version.
+- **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version. For `scope/…` and `skill/…` items the ID alone decides, because several runs can share them.
 - **Target version** is the hash of the selected text, so edits elsewhere in the file do not reopen it.
 - **Evidence state** compares the hash at report time with the current one: `unchanged`, `changed`, `missing`, or `unknown` for old events with no captured hash and for files that cannot be read.
 
@@ -243,9 +243,15 @@ Reviews store hashes, not the reviewed text. The UI shows "changed since review"
 
 Returning a file to exactly the bytes that were approved makes that approval current again. The prototype already does this for scope items.
 
-`POST /review` gains an optional `version`. If it differs from the current version, answer 409 and store nothing. The old body without `version` still works for the run view.
+`POST /review` requires the `version` the page showed. If it differs from the current version, answer 409 and store nothing. Without a version the answer is 400. Reviews stored earlier without one stay readable.
 
-`/data` shows a finished run's frozen files. `/project` compares against the live working tree. The same assessment can therefore be stale in one and settled in the other. The UI should label which one it shows.
+It also takes `seen`, the ID of the latest answer the page showed, or `null` if there was none. If the latest answer is another one, answer 409, name that answer and store nothing. Leaving `seen` out means the same as `null`. This applies to items, critical code and whole tasks (`task/<run>`).
+
+**`answers`** lists every review of an item, target or whole task, newest first. Each has `id`, `state`, `freshness`, `note`, `at`, `run` and `worktree`. `worktree` is set for critical code only, where a review of the same text in another worktree is listed too. Items in `/data` carry the same `version`, `review` and `answers`.
+
+**One answer for the same change.** A `scope/…` ID is a fingerprint of the change to one file, so one review covers that change in every run that lists it. The same holds for `skill/…`. Both pages show the same answers and say when one was given in another run.
+
+`/data` shows a finished run's frozen files. `/project` compares against the live working tree. The same assessment can therefore be stale in one and settled in the other. A body with `run` is compared with the evidence of that run, so a finished run stays reviewable. The UI labels which one it shows.
 
 ## Last visit
 
@@ -368,7 +374,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
  ],
  "proof":[
-  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null}},"steps":[
+  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null},"answers":[]},"steps":[
    {"key":"asked","state":"given","summary":"Write the FFT kernel","detail":null,"basis":"reported","ref":"run:0f1e2d3c4b5a","sources":[]},
    {"key":"chose","state":"missing","summary":"No decision reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
    {"key":"changed","state":"proven","summary":"fft.cu","detail":"+40 −0","basis":"observed","ref":"run:0f1e2d3c4b5a","sources":[]},
@@ -384,9 +390,9 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   ]}
  ],
  "items":[
-  {"id":"e19","kind":"question","summary":"Fix odd sizes first, or benchmark even sizes only?","thread":"cuda-fft","run":{"value":null,"basis":"unknown","sources":[]},"about":[],"needs_you":true,"verdict":null,"requirements":[],"requirement_current":null,"files":[],"version":"item-e19","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e19"]},
-  {"id":"e17","kind":"assessment","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"inferred","sources":["event:e09"]},"about":["event:e09"],"needs_you":true,"summary":"AdamW conflicts with keeping SGD","verdict":"conflict","requirements":["requirement:REQ-01@1"],"requirement_current":true,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e17-t1-r1","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e17"]},
-  {"id":"e09","kind":"decision","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"reported","sources":["event:e09"]},"about":[],"needs_you":false,"summary":"Switched to AdamW to stabilize updates","verdict":null,"requirements":[],"requirement_current":null,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e09-t1","review":{"state":"pending","freshness":"none","note":null},"basis":"reported","sources":["event:e09"]}
+  {"id":"e19","kind":"question","summary":"Fix odd sizes first, or benchmark even sizes only?","thread":"cuda-fft","run":{"value":null,"basis":"unknown","sources":[]},"about":[],"needs_you":true,"verdict":null,"requirements":[],"requirement_current":null,"files":[],"version":"item-e19","review":{"state":"pending","freshness":"none","note":null},"answers":[],"basis":"reported","sources":["event:e19"]},
+  {"id":"e17","kind":"assessment","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"inferred","sources":["event:e09"]},"about":["event:e09"],"needs_you":true,"summary":"AdamW conflicts with keeping SGD","verdict":"conflict","requirements":["requirement:REQ-01@1"],"requirement_current":true,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e17-t1-r1","review":{"state":"pending","freshness":"none","note":null},"answers":[],"basis":"reported","sources":["event:e17"]},
+  {"id":"e09","kind":"decision","thread":"stabilize","run":{"value":"a1b2c3d4e5f6","basis":"reported","sources":["event:e09"]},"about":[],"needs_you":false,"summary":"Switched to AdamW to stabilize updates","verdict":null,"requirements":[],"requirement_current":null,"files":[{"path":"train.py","worktree":"main","hash":"t1","evidence":"unchanged"}],"version":"item-e09-t1","review":{"state":"pending","freshness":"none","note":null},"answers":[],"basis":"reported","sources":["event:e09"]}
  ],
  "changes":{
   "since":"2026-12-30T18:00:00Z",
@@ -504,10 +510,10 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | Route | Body or query | Notes |
 | --- | --- | --- |
 | `GET /project` | none | Never changes stored state |
-| `GET /data?<run>` | existing | Unchanged |
+| `GET /data?<run>` | existing | Items also have `version`, `review` as in `/project` and `answers` |
 | `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
-| `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `run` for old callers | 409 if outdated |
+| `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `seen`. `run` with an `item` compares with that run, as the Runs page does | 409 if the evidence changed or another answer was saved |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |
 | `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose. Proposing never accepts | 409 if `base_version` is outdated |
 | `POST /watch` | `target`, `path`, `selector`, `active` | Path must be inside the worktree |

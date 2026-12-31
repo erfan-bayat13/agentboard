@@ -50,7 +50,9 @@ class Server:
         return data
 
 
-class ReturnTest(unittest.TestCase):
+class Lab(unittest.TestCase):
+    """A temporary repository with the real command line."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -81,6 +83,8 @@ class ReturnTest(unittest.TestCase):
         self.git("add", ".", repo=self.repo)
         self.git("commit", "-qm", "start", repo=self.repo)
 
+
+class ReturnTest(Lab):
     def test_night_away(self):  # D4-06, 09, 12, 13 and 19 through real processes
         self.commit(**{"train.py": "rate = 1\n"})
         self.event("workstream", workstream="training", title="Training")
