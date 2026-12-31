@@ -1,6 +1,6 @@
 # AgentBoard development briefing
 
-Updated 2026-12-31 11:20 UTC · Phase 1 (design) done · Phase 2 (core build) checked, dashboard redesign waiting for the user's opinion
+Updated 2026-12-31 12:40 UTC · Phase 1 (design) done · Phase 2 (core build) checked · Returned to the brief: checks without a model, tests, decisions, skills and usage
 
 **Resume here.** Read the [dashboard plan](docs/dev/dashboard-plan.md), then the [coordinator thread](docs/dev/threads/coordinator.md). One Claude Code session coordinates. Subagents build and check the components, one thread file each.
 
@@ -9,12 +9,13 @@ Updated 2026-12-31 11:20 UTC · Phase 1 (design) done · Phase 2 (core build) ch
 | Area | State | Next step |
 | --- | --- | --- |
 | Decisions | [AB-001 to AB-020](docs/dev/decisions.md) agreed | None pending |
-| Data (B1–B6, F1) | Built, reviewed, committed | Q1-1 and Q1-2 fixed, uncommitted |
+| Data (B1–B6, F1) | Built, reviewed, committed | Q1-1 and Q1-2 fixed |
 | Command line and API (I1, I2) | Built, reviewed, committed | None |
-| Dashboard (U1–U4) | Look rejected by the user. Redesigned with a horizontal timeline and charts, uncommitted | Show it to the user, then record the decision that changes AB-008 |
-| Q1 acceptance checks | 29 of 35 pass, 2 partly, 4 open | [Results](docs/dev/verification.md). Screen checks wait for the redesign |
+| Dashboard (U1–U4) | Second redesign: one light surface, a calm timeline and pages for Decisions, Code, Tests, Skills and Usage | Get the user's opinion, then record the decision that changes AB-008 |
+| Checks without a model | Code rules, `agentboard test`, `hook`, `statusline` and `init` built. Tests in `tests/test_c1.py` | Try on a real project. Agree on the rules, then record a decision |
+| Q1 acceptance checks | 29 of 35 pass, 2 partly, 4 open | [Results](docs/dev/verification.md). Screen checks must be repeated for the new pages |
 
-Try it with `uv run agentboard demo --case overnight` or `--case solo`.
+Try it with `uv run agentboard demo` or `--case solo`.
 
 ## Known limits
 
@@ -23,6 +24,8 @@ Try it with `uv run agentboard demo --case overnight` or `--case solo`.
 - A finished run shows its frozen diff. Current file text is shown only for selected code.
 - Critical code and new requirements have no form in the dashboard yet. `POST /watch` exists without a screen.
 - The Runs page accepts a review of code that changed after the page loaded (Q1-3). The board refuses it.
+- Code rules read Python only, plus dependency files of several languages.
+- The hook adapter was tested with made-up input, not yet inside a live Claude Code or Codex session.
 - Nobody has tried the dashboard with a screen reader (D4-26).
 
 ## Git

@@ -10,7 +10,7 @@ With Git, Python 3.11+ and uv, run the following from this checkout.
 uv run agentboard demo
 ```
 
-Open the loopback URL printed in your terminal. The demo creates a temporary Git repository with an optimizer change, sample agent reports and an out-of-scope file. Stop it with Ctrl+C. The demo and its reviews are temporary. You can also use `python3 main.py demo` without uv.
+Open the loopback URL printed in your terminal. The demo creates a temporary Git repository with several agents, their decisions, measured tests, skills and usage. Stop it with Ctrl+C. The demo and its reviews are temporary. You can also use `python3 main.py demo` without uv.
 
 [Try the CLI with an existing repository](examples/terminal.md).
 

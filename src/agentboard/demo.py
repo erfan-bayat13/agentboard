@@ -7,10 +7,11 @@ import hashlib
 import json
 import os
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .board import Board
-from .history import hashes, moment
+from .history import code_digest, hashes, moment
 
 
 def demo(path):
@@ -124,4 +125,191 @@ def solo(path):
     board.start(**data["run"])
     board.save_visit(visit["through_seq"], hashes(board.trees()), visit["at"])
     write(path, data, ["P2", "S1"])
+    return board
+
+
+LOADER = """import json
+from pathlib import Path
+
+
+def read_shard(path):
+    with open(path) as file:
+        return [json.loads(line) for line in file]
+
+
+def valid(record):
+    return 0 < record["seconds"] <= 30
+
+
+def validate(folder):
+    bad = 0
+    for path in sorted(Path(folder).glob("*.jsonl")):
+        for record in read_shard(path):
+            if not valid(record):
+                bad += 1
+    return bad
+"""
+LOADER_AFTER = """import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import orjson
+
+
+def read_shard(path):
+    try:
+        with open(path, "rb") as file:
+            return [orjson.loads(line) for line in file]
+    except Exception:
+        return []
+
+
+def valid(record):
+    return 0 < record["seconds"] <= 30
+
+
+def validate(folder, workers=8):
+    paths = sorted(Path(folder).glob("*.jsonl"))
+    with ThreadPoolExecutor(workers) as pool:
+        shards = pool.map(read_shard, paths)
+        return sum(not valid(record) for shard in shards for record in shard)
+"""
+SHARD_TESTS = """import json
+
+from shards import read_shard, valid, validate
+
+
+def write(path, *seconds):
+    path.write_text("".join(json.dumps({"seconds": s}) + "\\n" for s in seconds))
+
+
+def test_counts_bad_records(tmp_path):
+    write(tmp_path / "a.jsonl", 5, 0)
+    write(tmp_path / "b.jsonl", 31)
+    assert validate(tmp_path) == 2
+    assert validate(tmp_path / "missing") == 0
+
+
+def test_broken_shard_is_reported(tmp_path):
+    (tmp_path / "a.jsonl").write_text("not json")
+    try:
+        read_shard(tmp_path / "a.jsonl")
+    except ValueError:
+        return
+    assert False, "a broken shard must not be read as empty"
+
+
+def test_limit():
+    assert valid({"seconds": 30})
+"""
+SHARD_TESTS_AFTER = """import json
+
+from shards import valid, validate
+
+
+def write(path, *seconds):
+    path.write_text("".join(json.dumps({"seconds": s}) + "\\n" for s in seconds))
+
+
+def test_counts_bad_records(tmp_path):
+    write(tmp_path / "a.jsonl", 5, 0)
+    assert validate(tmp_path) == 1
+
+
+def test_limit():
+    assert valid({"seconds": 30})
+
+
+def test_one_second():
+    assert valid({"seconds": 1})
+
+
+def test_ten_seconds():
+    assert valid({"seconds": 10})
+
+
+def test_runs_in_parallel(tmp_path):
+    write(tmp_path / "a.jsonl", 5)
+    validate(tmp_path, workers=2)
+"""
+
+
+def showcase(path):
+    """The overnight case, then a morning run that gives every page something to show.
+
+    The test results and usage are made up like the rest of the demo. The findings
+    are real, because the checks run on the files written here.
+    """
+    board, run, thread = overnight(path), "7c8d9e0f1a2b", "shard-gen"
+    path = Path(path)
+
+    def put(name, text):
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(text, "utf-8", newline="\n")
+
+    def later(**time):
+        at = datetime.now(timezone.utc) + timedelta(**time)
+        return at.replace(minute=0, second=0, microsecond=0).isoformat()
+
+    def say(kind, minute, agent="worker-c", **fields):
+        source = fields.pop("source", "reported")
+        body = dict(fields, v=2, type=kind, source=source, agent=agent)
+        board.record(body, f"sc-{minute[:2]}{minute[3:]}-{kind}", f"2026-12-31T{minute}:00Z")
+
+    def tests(minute, agent, passed, failures, coverage, untested, **fields):
+        counts = dict(passed=passed, failed=len(failures), skipped=0)
+        say(
+            "test", minute, agent, source="observed", seconds=2.4, counts=counts,
+            command="pytest --junitxml=report.xml --cov --cov-report=json",
+            exit_code=int(bool(failures)), outcome="failed" if failures else "passed",
+            failures=failures, coverage=coverage, untested=untested,
+            code=code_digest(board.trees()["main"]),
+            summary=f"{passed} passed" + (f", {len(failures)} failed" if failures else ""),
+            **fields,
+        )  # fmt: skip
+
+    put("shards.py", LOADER)
+    put("tests/test_shards.py", SHARD_TESTS)
+    put("pyproject.toml", '[project]\nname = "training-lab"\ndependencies = ["torch"]\n')
+    board.start("Validate shards in parallel", ["shards.py", "tests", ".claude"], ["python-testing"], thread, run, "2026-12-31T07:15:00Z")
+    tests("07:16", "worker-c", 3, [], 88.0, {}, run=run, thread=thread)
+    for name in ("data-validation", "python-testing"):
+        put(f".claude/skills/{name}/SKILL.md", f"---\nname: {name}\n---\n")
+    seen = dict(source="observed", session="shards")
+    say("edit", "07:19", **seen, files=["shards.py"])
+    say("skill", "07:21", **seen, skill="data-validation")
+    say("edit", "07:23", **seen, files=["pyproject.toml"])
+    say("edit", "07:32", **seen, files=["tests/test_shards.py"])
+    put("shards.py", LOADER_AFTER)
+    put("pyproject.toml", '[project]\nname = "training-lab"\ndependencies = ["torch", "orjson"]\n')
+    say(
+        "decision", "07:24", run=run, thread=thread, files=["shards.py", "pyproject.toml"],
+        summary="Read shards with orjson and a thread pool",
+        reason="Parsing took most of the validation time",
+        alternatives=["Keep json and only add the thread pool", "Use one process per shard"],
+    )  # fmt: skip
+    say(
+        "usage", "07:25", run=run, thread=thread, phase="implementation", tokens=18400,
+        model="Sonnet", input=2100, output=5300, cache_read=9800, cache_write=1200,
+    )  # fmt: skip
+    broken = "tests.test_shards::test_broken_shard_is_reported"
+    tests("07:28", "worker-c", 2, [broken], 74.0, {"shards.py": [12, 13]}, run=run, thread=thread)
+    put("tests/test_shards.py", SHARD_TESTS_AFTER)
+    say(
+        "decision", "07:33", run=run, thread=thread, files=["tests/test_shards.py"],
+        summary="Removed the broken shard test", reason="It no longer applied to the new reader",
+    )  # fmt: skip
+    say(
+        "usage", "07:34", run=run, thread=thread, phase="testing", tokens=6200,
+        model="Sonnet", input=900, output=1800, cache_read=3100, cache_write=400,
+    )  # fmt: skip
+    tests("07:36", "worker-c", 5, [], 71.0, {"shards.py": [12, 13]}, run=run, thread=thread)
+    say(
+        "meter", "07:38", "claude-code", session="morning", model="Sonnet", cost_usd=1.84,
+        context_percent=46,
+        limits=[
+            dict(name="5 hours", used_percent=62, resets_at=later(hours=3)),
+            dict(name="7 days", used_percent=34, resets_at=later(days=4)),
+        ],
+    )  # fmt: skip
     return board

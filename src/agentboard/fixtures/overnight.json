@@ -139,7 +139,7 @@
   {"key": "ov-39", "at": "2026-12-30T21:45:00Z", "body": {"v": 1, "type": "finish", "source": "observed", "run": "0f1e2d3c4b5a"}},
   {"key": "ov-40", "at": "2026-12-30T23:30:00Z", "body": {"v": 2, "type": "milestone", "source": "reported", "agent": "worker-c", "thread": "shard-gen", "milestone": "shard-validate", "state": "done"}},
   {"key": "ov-41", "at": "2026-12-31T06:50:00Z", "body": {"v": 2, "type": "experiment", "source": "reported", "agent": "watcher", "experiment": "exp-07", "state": "succeeded", "ended_at": "2026-12-31T06:45:00Z", "occurred_at": "2026-12-31T06:45:00Z", "result": "Completed 12 h. Final loss 0.31"}},
-  {"key": "ov-42", "at": "2026-12-31T07:05:00Z", "body": {"v": 2, "type": "assessment", "source": "reported", "agent": "lead", "role": "coordinator", "thread": "stabilize-training", "files": ["train.py"], "requirements": ["requirement:REQ-01@1"], "verdict": "conflict", "summary": "AdamW conflicts with REQ-01 Keep SGD"}},
+  {"key": "ov-42", "at": "2026-12-31T07:05:00Z", "body": {"v": 2, "type": "assessment", "source": "reported", "agent": "lead", "role": "coordinator", "thread": "stabilize-training", "files": ["train.py"], "requirements": ["requirement:REQ-01@1"], "verdict": "conflict", "about": ["event:ov-26"], "summary": "AdamW conflicts with REQ-01 Keep SGD"}},
   {"key": "ov-43", "at": "2026-12-31T07:06:00Z", "body": {"v": 2, "type": "usage", "source": "reported", "agent": "lead", "role": "coordinator", "phase": "review", "tokens": 2120, "summary": "Overnight review"}},
   {"key": "ov-44", "at": "2026-12-31T07:08:00Z", "body": {"v": 2, "type": "briefing", "source": "reported", "agent": "lead", "role": "coordinator", "summary": "Kernel blocks benchmarking. Training result used AdamW."}}
  ]

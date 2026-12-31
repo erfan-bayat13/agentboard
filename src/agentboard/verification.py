@@ -7,7 +7,8 @@ failure says nothing about why it was made.
 import ast
 from collections import Counter
 
-from .history import claim, moment, shown_at, thread_of
+from . import analysis
+from .history import claim, code_digest, moment, shown_at, thread_of
 
 
 def tests(records, runs, evidence):
@@ -21,8 +22,61 @@ def tests(records, runs, evidence):
             for file in evidence[run["id"]]["files"]
             if "test" in file["tags"]
         ],
-        coverage=claim(None, "unknown"),
+        coverage=coverage(records),
     )
+
+
+def coverage(records):
+    """The latest measured coverage. An agent's word for it is not used."""
+    for record in reversed(records):
+        if record["body"].get("coverage") is not None:
+            return claim(record["body"]["coverage"], "observed", ["event:" + record["id"]])
+    return claim(None, "unknown")
+
+
+def measured(records, runs, trees):
+    """Test runs started with `agentboard test`, newest first."""
+    run_threads = {run["id"]: run.get("thread") for run in runs}
+    result, digests = [], {name: code_digest(tree) for name, tree in trees.items()}
+    for record in reversed(records):
+        body = record["body"]
+        if body["type"] != "test" or body["source"] != "observed":
+            continue
+        now = digests.get(record["worktree"])
+        result.append(
+            dict(
+                event="event:" + record["id"], outcome=body["outcome"],
+                command=body["command"], exit_code=body["exit_code"],
+                seconds=body["seconds"], counts=body.get("counts"),
+                failures=body.get("failures") or [], coverage=body.get("coverage"),
+                untested=[
+                    dict(path=path, lines=lines)
+                    for path, lines in (body.get("untested") or {}).items()
+                ],
+                behaviors=body.get("behaviors") or [], worktree=record["worktree"],
+                thread=thread_of(body, run_threads, {}), run=body.get("run"),
+                agent=body.get("agent"), at=shown_at(record),
+                code_current=None if now is None else now == body["code"],
+            )
+        )  # fmt: skip
+    return result
+
+
+def suite(trees, home):
+    """The tests that exist now. One worktree, because the others are mostly copies."""
+    name = home if home in trees else "main"
+    return dict(worktree=name, files=analysis.suite(trees.get(name) or {}))
+
+
+def test_changes(comparisons):
+    """Tests added, changed or removed, from the latest comparison that shows each."""
+    result = {}
+    for proof, after in comparisons:
+        paths = [file["path"] for file in proof["files"]]
+        for entry in analysis.test_changes(proof["baseline"], after, paths):
+            key = proof["worktree"], entry["path"], entry["name"]
+            result.setdefault(key, dict(entry, worktree=proof["worktree"], run=proof.get("id")))
+    return list(result.values())
 
 
 def report(record, run_threads):
@@ -30,7 +84,7 @@ def report(record, run_threads):
     return dict(
         event=event,
         summary=body.get("summary"),
-        outcome=claim(body.get("outcome"), "reported", [event]),
+        outcome=claim(body.get("outcome"), body["source"], [event]),
         tests=body.get("tests") or [],
         behaviors=body.get("behaviors") or [],
         files=[
@@ -41,7 +95,7 @@ def report(record, run_threads):
         run=body.get("run"),
         at=shown_at(record),
         agent=body.get("agent"),
-        basis="reported",
+        basis=body["source"],
     )
 
 

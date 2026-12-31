@@ -23,6 +23,7 @@ export async function render(root, project, actions) {
     project,
     code: entry => once(`code ${entry.worktree} ${entry.id}`, () => actions.code(entry.id, entry.worktree)),
     run: run => once(`run ${run}`, () => actions.run(run)),
+    diff: file => once(`diff ${file.worktree} ${file.path}`, () => actions.diff(file.worktree, file.path)),
     // Reserve a place for code or a diff. A failure stays inside it.
     slot(load) {
       slots.push(load);
@@ -171,7 +172,7 @@ const by = event => event ? `${escape(event.agent || (event.basis === 'human' ? 
   event.role ? ', ' + escape(event.role) : ''}, ${when(event.at)}` : '';
 const named = (entries, id) => { const entry = entries.find(entry => entry.id === id); return entry?.title || entry?.summary || id; };
 
-const kinds = {assessment: 'Assessment', decision: 'Decision', question: 'Question', scope: 'Scope warning', gap: 'Reporting gap'};
+const kinds = {assessment: 'Assessment', decision: 'Decision', question: 'Question', scope: 'Scope warning', gap: 'Reporting gap', finding: 'Found by a fixed rule'};
 const verdicts = {conflict: ['Conflict reported', 'red'], consistent: ['Consistent, as reported'], unclear: ['Unclear, as reported', 'amber']};
 const verdict = item => item.verdict ? mark(...verdicts[item.verdict] ?? [words(item.verdict)]) : item.kind === 'assessment' ? mark('Verdict unknown', 'amber') : '';
 const evidence = {unchanged: 'Unchanged since the report', changed: 'Changed since the report', missing: 'The file no longer exists', unknown: 'Unknown whether it changed since the report'};
@@ -197,15 +198,15 @@ function itemPage(id, context) {
   const critical = file => project.targets.filter(entry => entry.path === file.path && entry.worktree === file.worktree);
   const others = project.items.filter(entry => entry !== item && !item.about.includes('event:' + entry.id) && item.thread && entry.thread === item.thread
     && entry.files.some(file => item.files.some(own => own.path === file.path && own.worktree === file.worktree)));
-  const state = file => item.kind !== 'scope' ? `<p>${evidence[file.evidence] ?? evidence.unknown} ${how(file.evidence === 'unknown' ? null : 'observed')}</p>`
+  const state = file => item.kind === 'finding' ? '' : item.kind !== 'scope' ? `<p>${evidence[file.evidence] ?? evidence.unknown} ${how(file.evidence === 'unknown' ? null : 'observed')}</p>`
     : file.evidence === 'unknown' ? '<p>Unknown whether it changed since the run finished</p>' : '';
   const files = [...item.files].sort((a, b) => !!critical(b).length - !!critical(a).length); // selected code first
   return `<h2>${escape(item.summary)}</h2>
-    <p>${verdict(item)} ${kinds[item.kind] ?? words(item.kind)} ${how(item.basis)}</p>
+    <p>${item.label ? mark(escape(item.label), 'amber') : ''} ${verdict(item)} ${kinds[item.kind] ?? words(item.kind)} ${how(item.basis)}</p>
     <div class="columns">${['assessment', 'decision'].includes(item.kind) ? `<section><h3>Accepted requirement</h3>${
       item.requirements.map(ref => cited(ref, project)).join('') || note('This report names no requirement.')}</section>` : ''}
     <section><h3>Source</h3>${facts([
-      ['From', by(event) || (item.kind === 'scope' ? 'Git, compared with the declared scope of the run' : item.kind === 'gap' ? 'No report mentions this skill' : 'Unknown')],
+      ['From', by(event) || (item.kind === 'scope' ? 'Git, compared with the declared scope of the run' : item.kind === 'gap' ? 'No report mentions this skill' : item.kind === 'finding' ? 'AgentBoard compared the files. No language model was used' : 'Unknown')],
       ['Thread', thread ? link('thread:' + thread.id, thread.title || thread.id) : item.thread ? escape(item.thread) : 'Unknown'],
       ['Run', item.run?.value ? `${link('run:' + item.run.value, item.run.value)} ${how(item.run.basis)}` : 'Unknown'],
       ['Judges', item.about.map(ref => link(ref, text(project.events[origin(ref)], project))).join('<br>')]])}</section></div>
@@ -214,9 +215,9 @@ function itemPage(id, context) {
       const [first, ...rest] = critical(file);
       return `<h2>${heading}</h2>${state(file)}${
         first ? selected(first, context, 'Selected code: ' + escape(what(first)), item.run) + rest.map(entry => selected(entry, context, 'Selected code: ' + escape(what(entry)), item.run)).join('')
-          : context.slot(() => runDiff(item.run, file, context))}`;
+          : context.slot(async () => item.kind === 'finding' && !item.run?.value ? note('Compared with your last commit.') + diff(await context.diff(file)) : runDiff(item.run, file, context))}`;
     }).join('') || (['question', 'gap'].includes(item.kind) ? '' : note('No files were named, so there is no diff to show.'))}
-    ${review('item:' + item.id, item, item.kind === 'question' ? 'Your answer to the question' : item.kind === 'scope' ? 'Review of this change' : 'Review of this report', {
+    ${review('item:' + item.id, item, item.kind === 'question' ? 'Your answer to the question' : ['scope', 'finding'].includes(item.kind) ? 'Your view of this' : 'Review of this report', {
       assessment: item.requirements.length ? 'Accepting leaves the requirement as it is. To change it, open the requirement and propose new wording.' : ''}[item.kind])}
     ${others.length ? `<h2>Other reports on these files</h2>${note('From the same thread. The reports do not say that they are linked.')}
       ${list(others.map(entry => itemRow(entry, project)))}` : ''}`;

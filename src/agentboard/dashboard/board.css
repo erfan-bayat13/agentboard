@@ -58,19 +58,18 @@ pre span{display:block;min-width:100%;width:max-content;padding:0 12px}
 /* Project page */
 .project{background:#fff;color:#1b1f42;font-size:15px}
 .wide{width:min(1440px,100% - 56px);margin-inline:auto}
-.top{background:#1b1f42;color:#fff;border:0;padding:14px 0}
-.top .row{gap:8px 20px}
-.top :is(h1,#project){margin:0;color:#fff;font-size:18px;font-weight:640;letter-spacing:0}
-.top nav{gap:4px}
-.top a{color:#b3b9dd;text-decoration:none;padding:5px 11px;border-radius:6px}
-.top a:hover{color:#fff}
-.top [aria-current]{color:#fff;background:#2c3263}
-.top :is(button,select){background:none;color:#fff;border-color:#6a71a8}
-.top :is(button,select):hover{background:#2c3263;color:#fff;border-color:#b3b9dd}
-.top .seen{background:#fff;color:#1b1f42;border-color:#fff;font-weight:600}
-.top .seen:hover{background:#dfe3ff;color:#1b1f42}
-.top :focus-visible,.night :focus-visible{outline-color:#fff}
-.project h2{font-size:26px;font-stretch:88%;font-weight:640;letter-spacing:-.01em;color:#1b1f42;margin:44px 0 20px}
+.top{background:#fff;border-bottom:1px solid #d5d8e6;padding:10px 0;position:sticky;top:0;z-index:1}
+.top .row{gap:6px 20px}
+.top :is(h1,#project){margin:0;font-size:16px;font-weight:640;letter-spacing:0}
+.top nav{gap:2px}
+.top nav a{color:#5b5f7d;text-decoration:none;padding:5px 10px;border-radius:6px}
+.top nav a:hover{color:#1b1f42;background:#f4f5fb}
+.top nav [aria-current]{color:#1b1f42;background:#eceef8;font-weight:600}
+.top nav span{display:inline-block;min-width:19px;padding:0 5px;border-radius:10px;background:#ffe2a6;color:#5e3a00;font-size:12.5px;font-weight:600;line-height:19px;text-align:center}
+.top button{padding:5px 12px}
+.top .seen{background:#1b1f42;color:#fff;border-color:#1b1f42;font-weight:600}
+.project .top .seen:hover{background:#343a78;color:#fff}
+.project h2{font-size:23px;font-stretch:88%;font-weight:640;letter-spacing:-.01em;color:#1b1f42;margin:44px 0 20px}
 .project h3{letter-spacing:0;color:#1b1f42}
 .project :is(main,#detail) :is(a,.link){color:#2c3a9e}
 .project :is(button,input,select,textarea){border-color:#9398ba;border-radius:6px}
@@ -85,12 +84,10 @@ pre span{display:block;min-width:100%;width:max-content;padding:0 12px}
 .project time[data-full]{text-decoration-color:#a3a7c2}
 .project .notice{border-radius:6px}
 #status{margin:0 0 0 auto}
-.project #status{color:#b3b9dd}
-.night{margin-top:-1px}
-.night .loading{color:#b3b9dd;min-height:60vh}
+.loading{min-height:60vh}
 .messages:not(:has(>:not([hidden],:empty))){display:none}
 #error,#failure{color:#ad2337;margin:12px 0}
-#error:empty,#unreported:empty{display:none}
+#error:empty{display:none}
 .notice{background:#fff0d6;color:#6d3c05;border:1px solid #d9a860;border-radius:10px;margin:12px 0;padding:10px 18px}
 #stale{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #warnings{padding-left:34px}
@@ -121,25 +118,23 @@ pre span{display:block;min-width:100%;width:max-content;padding:0 12px}
 .run main nav [aria-pressed=true]{border-color:#2c3a9e;color:#2c3a9e}
 .run #intro,.run :is(time,aside p span,.empty){color:#5b5f7d;font-size:13px}
 .run :is(.status,time,aside .row>:last-child){margin-left:auto}
-.run #runs{width:300px;margin-left:auto;background:#1b1f42}
+.run #runs{width:300px;margin-left:auto}
 .run #intro{padding:21px 0 32px}
-.run h1{font-size:clamp(26px,3.1vw,40px);font-stretch:88%;font-weight:640;letter-spacing:-.012em;margin:12px 0 14px}
-.run h2{font-size:40px;font-stretch:88%;margin:0 0 16px}
+.run h1{font-size:clamp(22px,2.2vw,28px);font-stretch:88%;font-weight:640;letter-spacing:-.012em;margin:12px 0 14px}
+.run h2{font-size:28px;font-stretch:88%;margin:0 0 16px}
 .run h3{font-size:19px;letter-spacing:-.025em;margin:14px 0}
 .run :is(small,.status){display:inline-block;font-weight:600;font-size:12.5px;line-height:1.5;background:#eef0f8;padding:3px 8px;border-radius:5px;margin-right:5px;color:#5b5f7d}
 .run .status,.run #intro .row small{color:#2c3a9e;background:#e9ebfa}
 .run .status.amber{color:#8e500a;background:#fff0d6}
 .run main :is(article,.empty){border:0;border-top:1px solid #e3e5ef;border-radius:0;margin:0;padding:22px 0}
 .run #list>:first-child{border-top:0;padding-top:4px}
-.run main article.dark{border:0;border-radius:6px;padding:20px 22px;margin-bottom:8px}
+.run main article.dark{border:0;padding:0;margin-bottom:22px}
 .run .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(295px,30%);gap:26px 56px}
-.run .dark{background:#1b1f42;color:white;border:0}
-.run .dark .row{font-size:13px;color:#fff}
+.run .dark .row{font-size:14px}
 .run footer{margin-top:15px}
-.run .dark footer{color:#b3b9dd}
 .run progress{width:100%;height:7px;appearance:none;margin:7px 0 14px;border:none}
-.run progress::-webkit-progress-bar{background:#343a6b;border-radius:4px}
-.run progress::-webkit-progress-value{background:#9887ef;border-radius:4px}
+.run progress::-webkit-progress-bar{background:#e8eaf4;border-radius:4px}
+.run progress::-webkit-progress-value{background:#4b539c;border-radius:4px}
 @media(max-width:850px){
   .run .layout{grid-template-columns:minmax(0,1fr)}
   .run main nav{gap:10px;font-size:12px}

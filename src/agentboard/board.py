@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .history import ID, modern, validate
 from .history import REVIEW_STATES as STATES
-from .repository import UNREADABLE, changes, snapshot
+from .repository import UNREADABLE, changes, last_commit, snapshot
 
 
 def now():
@@ -287,6 +287,17 @@ class Board:
                 )
             ]
 
+    def latest(self, kind, agent, session=None):
+        """The newest body of this type from one agent and session, or None."""
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT body FROM records WHERE json_extract(body,'$.type')=?
+                AND json_extract(body,'$.agent')=? AND json_extract(body,'$.session') IS ?
+                ORDER BY seq DESC LIMIT 1""",
+                (kind, agent, session),
+            ).fetchone()
+        return row and json.loads(row[0])
+
     def runs(self):
         """All runs, newest first."""
         with self.connect() as db:
@@ -307,6 +318,22 @@ class Board:
             )}  # fmt: skip
         roots = {n: self.root_of(n) for n in sorted(names | {"main", self.worktree, *(visit or {}).get("trees", ())})}
         return {name: snapshot(root) for name, root in roots.items() if root}
+
+    def uncommitted(self, trees):
+        """Changes since the last commit, for a worktree where no run was started."""
+        tree, root = trees.get(self.worktree), self.root_of(self.worktree)
+        if tree is None or not root:
+            return None
+        before = last_commit(root, tree)
+        files, _ = changes(before, tree, [])
+        return dict(baseline=before, current=tree, files=files, worktree=self.worktree)
+
+    def baseline(self, run=None):
+        """What the current work started from: this run, else the last commit."""
+        if run:
+            return json.loads(self.run_row(run)["baseline"])
+        root = self.root_of(self.worktree)
+        return last_commit(root, snapshot(root))
 
     def evidence(self, trees):
         """Compare each run with its baseline, oldest first.

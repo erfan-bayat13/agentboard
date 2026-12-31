@@ -75,11 +75,15 @@ Common body fields are `v`, `type`, `source`, `agent`, `summary`, and optional `
 | `thread` | `thread`, `title`, `state`, `workstreams`, `next_action`, `question`, `waiting_on` | agent |
 | `experiment` | `experiment`, `title`, `state`, `launched_from`, `started_at`, `ended_at`, `expected_end`, `result`, `code_version` | agent |
 | `briefing` | `role: "coordinator"` | agent |
-| `progress`, `decision` | `requirements` | agent |
+| `progress` | `requirements` | agent |
+| `decision` | `requirements`, `reason`, `alternatives` (list of text) | agent |
 | `assessment` | `requirements`, `verdict`: `conflict`, `consistent` or `unclear`, `about`: the decision events it judges | agent |
-| `usage` | `tokens` (delta), `phase` | agent |
-| `skill` | `skill` | agent |
+| `usage` | `tokens` (delta), `phase`, `model`, `input`, `output`, `cache_read`, `cache_write`, `cost_usd` | agent |
+| `meter` | `session`, `model`, `cost_usd`, `context_percent`, `limits`: a list of `name`, `used_percent`, `resets_at`. The latest reading per session counts, unlike the deltas of `usage` | agent or `agentboard statusline` |
+| `skill` | `skill`, `session` | agent, or `agentboard hook` with source `observed` |
+| `edit` | `session`, one path in `files`. Only the first edit of a file per session and agent | `agentboard hook` |
 | `test` | `outcome`, `tests`, `behaviors` | agent |
+| `test`, measured | also `command`, `exit_code`, `seconds`, `code` (digest of all files), `counts`, `failures`, `coverage`, `untested`. Only with source `observed` | `agentboard test` |
 | `requirement_proposal` | `requirement`, `kind`, `text`, `base_version` | agent or human |
 | `requirement_decision` | `proposal`, `state`: `accepted` or `rejected` | human |
 | `watch` | `target`, `path`, `selector`, `active`, `selected_version` (added by the server) | human |
@@ -267,7 +271,19 @@ The exact edit time is not known, only the first record that shows the change. T
 
 Timing is always `inferred`, because the skill access itself is still an agent's report. `loads` counts observed accesses and stays unknown until an adapter can see them. It must not be filled from reports.
 
-**Tests.** `coverage` stays unknown without a measurement. A pass without `behaviors` is shown as "not linked to a behavior". The board never calls a test weak.
+**Skill log.** `skill_log[]` has one entry per use, newest first. `ready` and `late` list the files first edited after and before the use, `unknown` those without a known order. With basis `observed`, a tool hook saw both the use and the edits of the same session and agent, so the order is observed. With basis `reported`, the order is the inferred timing above. `run` is filled for an observed use only if exactly one run was open in that worktree. `available_skills` names the skills kept in the repository. Loading a skill never proves that it was followed.
+
+The hook stores the skill name, the session ID and file paths. It never stores prompts, reasoning, commands or file content.
+
+**Findings.** Items of kind `finding` come from fixed rules in `analysis.py`, without a language model. They have `rule`, `label`, `line` and `about_tests`, and never `needs_you`. Rules read Python structure, dependency manifests of several languages and comments that silence a checker. Only what a change added counts, not older code. A file that does not parse gives no finding. A finding is a reason to look, not a verdict.
+
+**Without a run,** changes are compared with the last commit and `since_commit` is `true`. `code.files` lists every changed file once, against the last run that changed it.
+
+**Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
+
+**Usage.** `usage.limits[]` is what each agent last read about its plan. `expired` is `true` after `resets_at`, and the remaining amount is then unknown. Cost is an estimate made by the agent's own tool and is never computed here.
+
+**Tests reported by agents.** `coverage` stays unknown without a measurement. A pass without `behaviors` is shown as "not linked to a behavior". The board shows what a test checks and never calls it weak.
 
 - `reports[]`: `event`, `summary`, `outcome` (claim), `tests`, `behaviors`, `files` (`worktree`, `path`, `hash` at receipt), `thread`, `run`, `at`, `agent`, `basis`.
 - `changed_files[]`, one per run and test file: `run`, `worktree`, `path`, `status`, `assertions_changed` (claim), `after_failure` (claim), `basis`.
@@ -354,33 +370,46 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  "skills":[
   {"skill":"cuda-review","reports":1,"loads":{"value":null,"basis":"unknown","sources":[]},"uses":[{"thread":"cuda-fft","path":"kernels/fft.cu","timing":{"value":"after","basis":"inferred","sources":["event:e13","event:e14"]}}],"basis":"reported","sources":["event:e14"]}
  ],
- "tests":{"reports":[],"changed_files":[],"coverage":{"value":null,"basis":"unknown","sources":[]}},
+ "skill_log":[
+  {"event":"event:e14","skill":"cuda-review","agent":"worker-a","at":"2026-12-30T22:10:00Z","basis":"reported","run":"0f1e2d3c4b5a","thread":"cuda-fft","ready":[],"late":["kernels/fft.cu"],"unknown":[],"edits":[]}
+ ],
+ "available_skills":[],
+ "tests":{"reports":[],"changed_files":[],"coverage":{"value":null,"basis":"unknown","sources":[]},"measured":[],"suite":{"worktree":"main","files":[]},"changes":[]},
+ "code":{"files":[
+  {"path":"kernels/fft.cu","status":"added","added":40,"removed":0,"functions":null,"tags":[],"worktree":"fft","run":"0f1e2d3c4b5a"},
+  {"path":"train.py","status":"modified","added":1,"removed":1,"functions":["train"],"tags":[],"worktree":"main","run":"a1b2c3d4e5f6"}
+ ],"since_commit":false},
  "tokens":{
   "total":{"value":8160,"basis":"reported","sources":["event:e10"]},
   "by_agent":[{"key":"worker-b","value":8160}],
   "by_thread":[{"key":"stabilize","value":8160}],
   "by_phase":[{"key":"implementation","value":8160}]
  },
+ "usage":{
+  "cost_usd":{"value":null,"basis":"unknown","sources":[]},"kinds":[],"by_model":[{"key":null,"value":8160}],
+  "reports":[{"at":"2026-12-30T19:45:00Z","agent":"worker-b","model":null,"thread":"stabilize","phase":"implementation","tokens":8160}],
+  "sessions":[],"limits":[]
+ },
  "events":{
-  "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null,"tokens":null,"phase":null},
-  "e02":{"seq":2,"type":"workstream","basis":"reported","at":"2026-12-30T17:01:00Z","received_at":"2026-12-30T17:01:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:training","state":null,"summary":null,"tokens":null,"phase":null},
-  "e03":{"seq":3,"type":"requirement_proposal","basis":"reported","at":"2026-12-30T17:02:00Z","received_at":"2026-12-30T17:02:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":null,"state":null,"summary":"Keep SGD","tokens":null,"phase":null},
-  "e04":{"seq":4,"type":"requirement_decision","basis":"human","at":"2026-12-30T17:05:00Z","received_at":"2026-12-30T17:05:00Z","agent":null,"role":null,"run":null,"thread":null,"subject":"event:e03","state":"accepted","summary":null,"tokens":null,"phase":null},
-  "e05":{"seq":5,"type":"milestone","basis":"reported","at":"2026-12-30T17:10:00Z","received_at":"2026-12-30T17:10:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-baseline","state":"done","summary":null,"tokens":null,"phase":null},
-  "e06":{"seq":6,"type":"milestone","basis":"reported","at":"2026-12-30T17:11:00Z","received_at":"2026-12-30T17:11:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"planned","summary":null,"tokens":null,"phase":null},
-  "e07":{"seq":7,"type":"thread","basis":"reported","at":"2026-12-30T17:30:00Z","received_at":"2026-12-30T17:30:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"active","summary":null,"tokens":null,"phase":null},
-  "e08":{"seq":8,"type":"thread","basis":"reported","at":"2026-12-30T19:00:00Z","received_at":"2026-12-30T19:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"thread:stabilize","state":"active","summary":null,"tokens":null,"phase":null},
-  "e09":{"seq":9,"type":"decision","basis":"reported","at":"2026-12-30T19:40:00Z","received_at":"2026-12-30T19:40:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Switched to AdamW to stabilize updates","tokens":null,"phase":null},
-  "e10":{"seq":10,"type":"usage","basis":"reported","at":"2026-12-30T19:45:00Z","received_at":"2026-12-30T19:45:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Optimizer change","tokens":8160,"phase":"implementation"},
-  "e11":{"seq":11,"type":"experiment","basis":"reported","at":"2026-12-30T20:00:00Z","received_at":"2026-12-30T20:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"running","summary":null,"tokens":null,"phase":null},
-  "e12":{"seq":12,"type":"finish","basis":"observed","at":"2026-12-30T20:05:00Z","received_at":"2026-12-30T20:05:00Z","agent":null,"role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":"run:a1b2c3d4e5f6","state":null,"summary":null,"tokens":null,"phase":null},
-  "e13":{"seq":13,"type":"progress","basis":"reported","at":"2026-12-30T21:30:00Z","received_at":"2026-12-30T21:30:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"First kernel draft","tokens":null,"phase":null},
-  "e14":{"seq":14,"type":"skill","basis":"reported","at":"2026-12-30T22:10:00Z","received_at":"2026-12-30T22:11:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"cuda-review","tokens":null,"phase":null},
-  "e15":{"seq":15,"type":"milestone","basis":"reported","at":"2026-12-30T22:30:00Z","received_at":"2026-12-30T22:30:00Z","agent":"worker-a","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"blocked","summary":null,"tokens":null,"phase":null},
-  "e16":{"seq":16,"type":"experiment","basis":"reported","at":"2026-12-31T08:05:00Z","received_at":"2026-12-31T08:05:00Z","agent":"watcher","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"succeeded","summary":"Loss 0.31","tokens":null,"phase":null},
-  "e17":{"seq":17,"type":"assessment","basis":"reported","at":"2026-12-31T08:10:00Z","received_at":"2026-12-31T08:10:00Z","agent":"lead","role":"coordinator","run":null,"thread":"stabilize","subject":null,"state":null,"summary":"AdamW conflicts with keeping SGD","tokens":null,"phase":null},
-  "e18":{"seq":18,"type":"briefing","basis":"reported","at":"2026-12-31T08:12:00Z","received_at":"2026-12-31T08:12:00Z","agent":"lead","role":"coordinator","run":null,"thread":null,"subject":null,"state":null,"summary":"Benchmarking waits on the FFT kernel. Check the optimizer change.","tokens":null,"phase":null},
-  "e19":{"seq":19,"type":"thread","basis":"reported","at":"2026-12-31T08:20:00Z","received_at":"2026-12-31T08:20:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"waiting","summary":"Fix odd sizes first, or benchmark even sizes only?","tokens":null,"phase":null}
+  "e01":{"seq":1,"type":"workstream","basis":"reported","at":"2026-12-30T17:00:00Z","received_at":"2026-12-30T17:00:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:benchmarking","state":null,"summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e02":{"seq":2,"type":"workstream","basis":"reported","at":"2026-12-30T17:01:00Z","received_at":"2026-12-30T17:01:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"workstream:training","state":null,"summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e03":{"seq":3,"type":"requirement_proposal","basis":"reported","at":"2026-12-30T17:02:00Z","received_at":"2026-12-30T17:02:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":null,"state":null,"summary":"Keep SGD","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e04":{"seq":4,"type":"requirement_decision","basis":"human","at":"2026-12-30T17:05:00Z","received_at":"2026-12-30T17:05:00Z","agent":null,"role":null,"run":null,"thread":null,"subject":"event:e03","state":"accepted","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e05":{"seq":5,"type":"milestone","basis":"reported","at":"2026-12-30T17:10:00Z","received_at":"2026-12-30T17:10:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-baseline","state":"done","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e06":{"seq":6,"type":"milestone","basis":"reported","at":"2026-12-30T17:11:00Z","received_at":"2026-12-30T17:11:00Z","agent":"lead","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"planned","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e07":{"seq":7,"type":"thread","basis":"reported","at":"2026-12-30T17:30:00Z","received_at":"2026-12-30T17:30:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"active","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e08":{"seq":8,"type":"thread","basis":"reported","at":"2026-12-30T19:00:00Z","received_at":"2026-12-30T19:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"thread:stabilize","state":"active","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e09":{"seq":9,"type":"decision","basis":"reported","at":"2026-12-30T19:40:00Z","received_at":"2026-12-30T19:40:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Switched to AdamW to stabilize updates","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e10":{"seq":10,"type":"usage","basis":"reported","at":"2026-12-30T19:45:00Z","received_at":"2026-12-30T19:45:00Z","agent":"worker-b","role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":null,"state":null,"summary":"Optimizer change","tokens":8160,"phase":"implementation","reason":null,"alternatives":[]},
+  "e11":{"seq":11,"type":"experiment","basis":"reported","at":"2026-12-30T20:00:00Z","received_at":"2026-12-30T20:00:00Z","agent":"worker-b","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"running","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e12":{"seq":12,"type":"finish","basis":"observed","at":"2026-12-30T20:05:00Z","received_at":"2026-12-30T20:05:00Z","agent":null,"role":null,"run":"a1b2c3d4e5f6","thread":"stabilize","subject":"run:a1b2c3d4e5f6","state":null,"summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e13":{"seq":13,"type":"progress","basis":"reported","at":"2026-12-30T21:30:00Z","received_at":"2026-12-30T21:30:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"First kernel draft","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e14":{"seq":14,"type":"skill","basis":"reported","at":"2026-12-30T22:10:00Z","received_at":"2026-12-30T22:11:00Z","agent":"worker-a","role":null,"run":"0f1e2d3c4b5a","thread":"cuda-fft","subject":null,"state":null,"summary":"cuda-review","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e15":{"seq":15,"type":"milestone","basis":"reported","at":"2026-12-30T22:30:00Z","received_at":"2026-12-30T22:30:00Z","agent":"worker-a","role":null,"run":null,"thread":null,"subject":"milestone:bench-gpu","state":"blocked","summary":null,"tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e16":{"seq":16,"type":"experiment","basis":"reported","at":"2026-12-31T08:05:00Z","received_at":"2026-12-31T08:05:00Z","agent":"watcher","role":null,"run":null,"thread":"stabilize","subject":"experiment:gpu-12h","state":"succeeded","summary":"Loss 0.31","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e17":{"seq":17,"type":"assessment","basis":"reported","at":"2026-12-31T08:10:00Z","received_at":"2026-12-31T08:10:00Z","agent":"lead","role":"coordinator","run":null,"thread":"stabilize","subject":null,"state":null,"summary":"AdamW conflicts with keeping SGD","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e18":{"seq":18,"type":"briefing","basis":"reported","at":"2026-12-31T08:12:00Z","received_at":"2026-12-31T08:12:00Z","agent":"lead","role":"coordinator","run":null,"thread":null,"subject":null,"state":null,"summary":"Benchmarking waits on the FFT kernel. Check the optimizer change.","tokens":null,"phase":null,"reason":null,"alternatives":[]},
+  "e19":{"seq":19,"type":"thread","basis":"reported","at":"2026-12-31T08:20:00Z","received_at":"2026-12-31T08:20:00Z","agent":"worker-a","role":null,"run":null,"thread":"cuda-fft","subject":"thread:cuda-fft","state":"waiting","summary":"Fix odd sizes first, or benchmark even sizes only?","tokens":null,"phase":null,"reason":null,"alternatives":[]}
  }
 }
 ```
@@ -449,6 +478,7 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | --- | --- | --- |
 | `GET /project` | none | Never changes stored state |
 | `GET /data?<run>` | existing | Unchanged |
+| `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
 | `POST /review` | `item`, or `target` and `worktree`, then `state`, `note`, `version`, `run` for old callers | 409 if outdated |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |

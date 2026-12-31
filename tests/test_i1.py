@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from agentboard.demo import overnight
-from agentboard.history import FIELDS, HUMAN
+from agentboard.history import FIELDS, HUMAN, MACHINE
 
 # One valid event of every type an agent can report.
 EVENTS = {
@@ -26,6 +26,8 @@ EVENTS = {
     "decision": {"summary": "Use SGD", "files": ["a.py", "b.py"]},
     "assessment": {"summary": "Unclear", "verdict": "unclear", "requirements": ["requirement:R@1"]},
     "usage": {"tokens": 0, "phase": "design"},
+    "meter": {"session": "s", "cost_usd": 0.5,
+              "limits": [{"name": "5 hours", "used_percent": 40, "resets_at": "2099-01-01T00:00:00Z"}]},
     "skill": {"skill": "debugging"},
     "test": {"outcome": "passed", "tests": ["t"], "behaviors": ["B"]},
     "requirement_proposal": {"requirement": "R", "kind": "constraint", "text": "Keep SGD"},
@@ -79,7 +81,7 @@ class CliTest(unittest.TestCase):
 
     def test_every_agent_event_type(self):
         self.init()
-        self.assertEqual(EVENTS.keys(), FIELDS.keys() - HUMAN)
+        self.assertEqual(EVENTS.keys(), FIELDS.keys() - HUMAN - MACHINE)
         for kind, fields in EVENTS.items():
             args = ("event", kind, "--agent", "bot", "--id", kind, "--json")
             self.assertEqual(self.cli(*args, json.dumps(fields)), kind)
@@ -138,7 +140,8 @@ class CliTest(unittest.TestCase):
 
     def test_demo_cases(self):
         for args, name, seq in (
-            ((), r"training-lab-.+", 8),
+            ((), "training-lab", 56),
+            (("--case", "sgd"), r"training-lab-.+", 8),
             (("--case", "overnight"), "training-lab", 44),
             (("--case", "solo"), "my-tool", 0),
         ):

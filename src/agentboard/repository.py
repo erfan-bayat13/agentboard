@@ -73,6 +73,39 @@ def snapshot(root, only=None):
     return files
 
 
+def last_commit(root, tree):
+    """The files as last committed. `tree` is the current snapshot of `root`."""
+
+    def git(*args, **options):
+        command = ["git", "-c", "core.fsmonitor=false", *args]
+        return subprocess.run(command, cwd=root, capture_output=True, **options)
+
+    changed = git("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", "HEAD")
+    if changed.returncode:  # No commit yet, so everything is new.
+        return {}
+    added = git("ls-files", "-z", "--others", "--exclude-standard").stdout
+    result, remaining = dict(tree), MAX_TOTAL
+    for name in filter(None, added.split(b"\0")):
+        result.pop(os.fsdecode(name), None)
+    for name in filter(None, changed.stdout.split(b"\0")):
+        path = os.fsdecode(name)
+        result.pop(path, None)
+        # `./` would be relative to the current folder, so the path stays as it is.
+        found = git("cat-file", "blob", b"HEAD:" + name)
+        if found.returncode:
+            continue
+        raw = found.stdout
+        entry = dict(hash=hashlib.sha256(raw).hexdigest(), mode=tree.get(path, {}).get("mode", 0))
+        if len(raw) <= min(MAX_TEXT, remaining) and b"\0" not in raw:
+            try:
+                entry["text"] = raw.decode()
+                remaining -= len(raw)
+            except UnicodeDecodeError:
+                pass
+        result[path] = entry
+    return result
+
+
 def functions(text):
     try:
         tree = ast.parse(text)

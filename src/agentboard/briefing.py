@@ -142,7 +142,8 @@ def changes(records, visit, trees, evidence=None, runs=()):
         for r in records
         if r["seq"] > visit["through_seq"]
         and not r["imported"]
-        and r["body"]["type"] != "usage"
+        and r["body"]["type"] not in ("usage", "meter", "edit")
+        and (r["body"]["type"], r["body"]["source"]) != ("skill", "observed")
         and basis(r["body"]) != "human"
     ]
     files = []
@@ -207,6 +208,7 @@ def events(records, runs, state, wanted):
                 run=body.get("run"), thread=thread, subject=subject(body),
                 state=body.get("state"), summary=next(filter(None, texts), None),
                 tokens=body.get("tokens"), phase=body.get("phase"),
+                reason=body.get("reason"), alternatives=body.get("alternatives") or [],
             )  # fmt: skip
     return result
 

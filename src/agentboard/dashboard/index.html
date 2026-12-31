@@ -8,13 +8,13 @@
 <link rel="stylesheet" href="/board.css">
 <link rel="stylesheet" href="/overview/overview.css">
 <link rel="stylesheet" href="/review/review.css">
-<link rel="stylesheet" href="/evidence/evidence.css">
+<link rel="stylesheet" href="/pages/pages.css">
 <script type="module" src="/board.js"></script>
 </head>
 <body class="project">
 <header class="top"><div class="wide row">
   <h1 id="name">Project</h1>
-  <nav aria-label="Pages"><a href="/" aria-current="page">Board</a><a href="/run">Runs</a></nav>
+  <nav aria-label="Pages"><a href="/#overview">Board</a><a href="/#decisions">Decisions</a><a href="/#code">Code</a><a href="/#tests">Tests</a><a href="/#skills">Skills</a><a href="/#usage">Usage</a><a href="/run">Runs</a></nav>
   <p id="status" role="status" aria-live="polite">Loading…</p>
   <button id="refresh">Refresh</button>
   <button class="seen">Mark as seen</button>
@@ -27,12 +27,15 @@
   </div>
   <section id="empty" class="wide" aria-labelledby="empty-title" hidden>
     <h2 id="empty-title">Nothing recorded yet</h2>
-    <p>Start a run from a terminal in this repository, then refresh this page.</p>
-    <pre><code>agentboard start "Describe the task"</code></pre>
+    <p>Code and Tests already show your work since the last commit. To follow tasks and decisions too, print the instructions for your coding agent:</p>
+    <pre><code>agentboard init</code></pre>
   </section>
-  <section id="overview" aria-label="Board" tabindex="-1"><div class="night"><p class="wide loading">Loading…</p></div></section>
-  <section id="evidence" aria-label="Evidence" tabindex="-1"><p class="wide loading">Loading…</p></section>
-  <p id="unreported" class="wide quiet"></p>
+  <section id="overview" aria-label="Board" tabindex="-1"><p class="wide loading">Loading…</p></section>
+  <section id="decisions" class="page" aria-label="Decisions" tabindex="-1" hidden><p class="wide loading">Loading…</p></section>
+  <section id="code" class="page" aria-label="Code" tabindex="-1" hidden><p class="wide loading">Loading…</p></section>
+  <section id="tests" class="page" aria-label="Tests" tabindex="-1" hidden><p class="wide loading">Loading…</p></section>
+  <section id="skills" class="page" aria-label="Skills" tabindex="-1" hidden><p class="wide loading">Loading…</p></section>
+  <section id="usage" class="page" aria-label="Usage" tabindex="-1" hidden><p class="wide loading">Loading…</p></section>
 </main>
 <section id="detail" aria-label="Details" hidden>
   <div class="tools"><button id="back">Back</button><button id="close">Close</button></div>

@@ -24,9 +24,14 @@ def read(board):
     trees = board.trees()
     evidence = board.evidence(trees)
     state = fold(records, runs)
+    here = any(run["worktree"] == board.worktree for run in runs)
+    commit = None if here else board.uncommitted(trees)
+    compared = watchlist.comparisons(runs, evidence, trees, commit)
     return SimpleNamespace(
         visit=visit, records=records, runs=runs, trees=trees, evidence=evidence,
-        state=state, items=items(records, runs, state, evidence, trees),
+        state=state, compared=compared, since_commit=bool(commit),
+        items=items(records, runs, state, evidence, trees)
+        + watchlist.finding_items(records, compared),
     )  # fmt: skip
 
 
@@ -36,7 +41,9 @@ def items(records, runs, state, evidence, trees):
     return (
         intent.items(records, runs, state, evidence, trees)
         + watchlist.scope_items(records, runs, evidence)
-        + watchlist.gap_items(records, runs, evidence)
+        + watchlist.gap_items(
+            records, runs, evidence, telemetry.skill_log(records, runs, state, evidence)
+        )
     )
 
 
@@ -80,8 +87,17 @@ def compose(board, view, now=None):
         changes=briefing.changes(records, visit, trees, evidence, runs),
         targets=watchlist.targets(records, trees, evidence),
         skills=telemetry.skills(records, runs, state, evidence),
-        tests=verification.tests(records, runs, evidence),
+        skill_log=telemetry.skill_log(records, runs, state, evidence),
+        available_skills=telemetry.available_skills(trees, board.worktree),
+        tests=dict(
+            verification.tests(records, runs, evidence),
+            measured=verification.measured(records, runs, trees),
+            suite=verification.suite(trees, board.worktree),
+            changes=verification.test_changes(view.compared),
+        ),
+        code=dict(files=watchlist.changed_files(view.compared), since_commit=view.since_commit),
         tokens=telemetry.tokens(records, runs, state),
+        usage=telemetry.spending(records, runs, state, now),
         events={},
         warnings=board.warnings(),
         states=REVIEW_STATES,

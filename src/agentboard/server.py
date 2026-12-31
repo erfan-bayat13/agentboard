@@ -24,7 +24,8 @@ ASSETS = {
             "overview/overview.css", "overview/overview.js", "overview/timeline.js",
             "fonts/archivo.woff2",
             "review/review.css", "review/review.js",
-            "evidence/evidence.css", "evidence/evidence.js",
+            "pages/pages.css", "pages/charts.js", "pages/findings.js",
+            "pages/decisions.js", "pages/code.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
         )
     },
 }  # fmt: skip
@@ -66,6 +67,16 @@ class Api:
             self.board.records(), trees, self.board.evidence(trees), target, worktree
         )
 
+    def diff(self, worktree, path):
+        """One file against the last commit, for work that no run covers."""
+        found = self.board.uncommitted(self.board.trees())
+        if not found or found["worktree"] != worktree:
+            raise ValueError("Only the worktree this page serves has such a diff")
+        file = next((f for f in found["files"] if f["path"] == path), None)
+        if not file:
+            raise ValueError("This file has no uncommitted change")
+        return file
+
     def post(self, route, data):
         with self.lock:
             return self.ROUTES[route](self, data)
@@ -98,7 +109,7 @@ class Api:
             if not item:
                 # Scope warnings and questions disappear when their evidence changes.
                 known = {r["id"] for r in view.records}
-                if body["item"] in known or body["item"].startswith("scope/"):
+                if body["item"] in known or body["item"].startswith(("scope/", "finding/")):
                     raise Conflict("This item is no longer open")
                 raise ValueError("Unknown review item")
             current = item["version"]
@@ -244,6 +255,10 @@ def make_server(board, port, demo_mode=False):
                 values = {name: found[-1] for name, found in parse_qs(query).items()}
                 target = text_field(values, "target")
                 self.send_json(api.code(target, text_field(values, "worktree")))
+            elif route == "/diff":
+                values = {name: found[-1] for name, found in parse_qs(query).items()}
+                path = text_field(values, "path")
+                self.send_json(api.diff(text_field(values, "worktree"), path))
             else:
                 self.fail(404, "Not found")
 

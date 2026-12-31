@@ -1,0 +1,227 @@
+"""Checks without a model: code rules, measured tests, skill and usage adapters."""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlencode
+
+from agentboard import analysis, demo, hook, statusline, testrun
+from agentboard.board import Board
+from agentboard.overview import project
+from agentboard.server import make_server
+
+
+def tree(**files):
+    return {name.replace("__", "/") + ".py": dict(text=text) for name, text in files.items()}
+
+
+def rules(before, after):
+    return [found["rule"] for found in analysis.check(before, after)]
+
+
+class RuleTest(unittest.TestCase):
+    def test_swallowed_error(self):
+        loud = "def f():\n    try:\n        g()\n    except ValueError as e:\n        raise X from e\n"
+        silent = "def f():\n    try:\n        g()\n    except Exception:\n        pass\n"
+        self.assertIn("swallowed-error", rules(tree(a=loud), tree(a=silent)))
+        self.assertEqual(rules(tree(a=silent), tree(a=silent + "\nx = 1\n")), [])  # not new
+        self.assertEqual(rules({}, tree(a=loud)), [])
+
+    def test_weaker_tests(self):
+        def test(body):
+            return tree(tests__test_a="def test_x():\n" + body)
+
+        two = test("    assert f(1)\n    assert f(2)\n")
+        self.assertIn("assertions-removed", rules(two, test("    assert f(1)\n")))
+        self.assertIn("no-assertion", rules({}, test("    f(1)\n")))
+        self.assertIn("test-removed", rules(two, tree(tests__test_a="x = 1\n")))
+        self.assertIn("test-removed", rules(two, {}))
+        self.assertEqual(rules(two, two), [])
+        moved = {"tests/test_b.py": two["tests/test_a.py"]}
+        self.assertNotIn("test-removed", rules(two, moved))
+
+    def test_dependency(self):
+        before = {"requirements.txt": dict(text="numpy>=1\n")}
+        after = {"requirements.txt": dict(text="numpy>=2\norjson\n")}
+        self.assertEqual(rules(before, after), ["dependency"])
+
+    def test_unreadable_files_are_not_guessed(self):
+        self.assertEqual(rules(tree(a="x = 1"), tree(a="def (")), [])
+        self.assertEqual(rules({}, {"a.py": dict(mode="100644")}), [])
+
+
+class Repository(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.git("init", "-q")
+        self.put("a.py", "def f():\n    return 1\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True)
+
+    def put(self, name, text):
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / name).write_text(text, "utf-8")
+
+
+class NoRunTest(Repository):
+    def test_work_since_the_last_commit_is_shown(self):
+        self.put("a.py", "def f():\n    try:\n        return 1\n    except Exception:\n        pass\n")
+        board = Board(self.root)
+        page = project(board)
+        self.assertEqual([file["path"] for file in page["code"]["files"]], ["a.py"])
+        self.assertTrue(page["code"]["since_commit"])
+        found = [item for item in page["items"] if item["kind"] == "finding"]
+        self.assertEqual([item["rule"] for item in found], ["swallowed-error"])
+        self.assertFalse(found[0]["needs_you"])
+
+    def test_diff_route(self):
+        self.put("a.py", "def f():\n    return 2\n")
+        board = Board(self.root)
+        server = make_server(board, 0, True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def get(**query):
+            url = f"http://127.0.0.1:{server.server_port}/diff?{urlencode(query)}"
+            with urllib.request.urlopen(url) as answer:
+                return json.load(answer)
+
+        self.assertIn("+    return 2", get(worktree=board.worktree, path="a.py")["diff"])
+        for query in (dict(worktree=board.worktree, path="../a.py"), dict(worktree="no", path="a.py")):
+            with self.subTest(query), self.assertRaises(urllib.error.HTTPError) as caught:
+                get(**query)
+            caught.exception.close()
+
+
+class TestRunTest(Repository):
+    def measure(self, code, **options):
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            result = testrun.run(Board(self.root), [sys.executable, "-c", code], **options)
+        self.errors = errors.getvalue()
+        return result, project(Board(self.root))["tests"]["measured"][0]
+
+    def test_exit_code_counts_and_freshness(self):
+        report = self.root / "r.xml"
+        xml = "<testsuite><testcase name='a'/><testcase classname='T' name='b'><failure/></testcase></testsuite>"
+        code = f"open({str(report)!r}, 'w').write({xml!r}); raise SystemExit(3)"
+        exit_code, measured = self.measure(code, junit_file=report)
+        self.assertEqual(exit_code, 3)
+        self.assertEqual(measured["outcome"], "failed")
+        self.assertEqual(measured["counts"], dict(passed=1, failed=1, skipped=0))
+        self.assertEqual(measured["failures"], ["T::b"])
+        self.assertTrue(measured["code_current"])
+        self.put("a.py", "def f():\n    return 5\n")
+        self.assertFalse(project(Board(self.root))["tests"]["measured"][0]["code_current"])
+
+    def test_missing_report_stays_unknown(self):
+        exit_code, measured = self.measure("pass", junit_file=self.root / "none.xml")
+        self.assertEqual((exit_code, measured["outcome"], measured["counts"]), (0, "passed", None))
+        self.assertIn("No test counts", self.errors)
+
+    def test_an_agent_cannot_claim_a_measured_result(self):
+        with self.assertRaises(ValueError):
+            Board(self.root).record(dict(
+                v=2, type="test", source="reported", agent="x", summary="ok", outcome="passed", exit_code=0,
+            ))  # fmt: skip
+
+
+class HookTest(Repository):
+    def call(self, tool, given, agent="claude-code", **more):
+        data = dict(cwd=str(self.root), session_id="s", tool_name=tool, tool_input=given, **more)
+        return hook.update(json.dumps(data), agent)
+
+    def edit(self, path, **more):
+        return self.call("Edit", dict(file_path=str(self.root / path), old_string="SECRET"), **more)
+
+    def test_order_of_skill_and_edits(self):
+        board = Board(self.root)
+        self.edit("a.py")
+        self.call("Skill", dict(skill="design"), tool_use_id="1")
+        self.edit("a.py")  # only the first edit of a file counts
+        self.edit("b.py")
+        self.edit("c.py", agent_type="Explore")  # a subagent has its own context
+        (use,) = project(board)["skill_log"]
+        self.assertEqual((use["skill"], use["basis"]), ("design", "observed"))
+        self.assertEqual((use["late"], use["ready"]), (["a.py"], ["b.py"]))
+        self.assertNotIn("SECRET", json.dumps(board.records()))
+
+    def test_ways_to_read_a_skill(self):
+        Board(self.root)
+        self.assertTrue(self.call("Read", dict(file_path="/x/skills/design/SKILL.md")))
+        self.assertTrue(self.call("Bash", dict(command="cat .codex/skills/pdf/SKILL.md")))
+        self.assertFalse(self.call("Bash", dict(command="ls")))
+        self.assertFalse(self.call("Read", dict(file_path=str(self.root / "a.py"))))
+        self.assertFalse(self.edit("../outside.py"))
+        patch = "*** Begin Patch\n*** Update File: a.py\n@@\n+x\n*** Add File: d/e.py\n+y\n*** End Patch"
+        self.assertEqual(len(self.call("apply_patch", dict(command=patch), agent="codex")), 2)
+
+    def test_typed_skill(self):
+        Board(self.root)
+        typed = dict(hook_event_name="UserPromptExpansion", prompt_id="p")
+        self.assertFalse(self.call(None, None, command_name="design-unknown", **typed))
+        self.put(".claude/skills/design/SKILL.md", "x")
+        self.assertTrue(self.call(None, None, command_name="design", **typed))
+
+    def test_other_projects_are_left_alone(self):
+        self.assertEqual(self.edit("a.py"), [])
+        self.assertFalse((self.root / ".git/agentboard.sqlite").exists())
+
+    def test_command_never_fails(self):
+        for text in ("", "[]", "{}", '{"tool_name": 3, "tool_input": 4}'):
+            done = subprocess.run(
+                [sys.executable, "-m", "agentboard", "hook"], input=text, text=True, cwd=self.root, capture_output=True
+            )
+            self.assertEqual((done.returncode, done.stdout), (0, ""), text)
+
+
+class StatusLineTest(Repository):
+    def read(self, used, resets=4102444800, **more):
+        data = dict(cwd=str(self.root), session_id="s", model=dict(display_name="M"),
+                    rate_limits=dict(five_hour=dict(used_percentage=used, resets_at=resets)), **more)  # fmt: skip
+        return statusline.update(json.dumps(data))
+
+    def test_stores_only_changes(self):
+        board = Board(self.root)
+        self.assertIn("5 hours 40% used", self.read(40.1))
+        self.read(40.2)
+        self.read(41)
+        self.assertEqual(len(board.records()), 2)
+        (limit,) = project(board)["usage"]["limits"]
+        self.assertEqual((limit["used_percent"], limit["expired"]), (41, False))
+
+    def test_past_reset_is_unknown(self):
+        self.read(40)  # no store yet
+        board = Board(self.root)
+        self.read(40, resets=int(datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp()))
+        self.assertTrue(project(board)["usage"]["limits"][0]["expired"])
+
+
+class ShowcaseTest(unittest.TestCase):
+    def test_every_page_has_something_to_show(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = project(demo.showcase(Path(folder) / "demo"))
+        self.assertEqual({item["rule"] for item in page["items"] if item["kind"] == "finding"}, {
+            "dependency", "swallowed-error", "assertions-removed", "no-assertion", "test-removed", "similar-tests",
+        })  # fmt: skip
+        self.assertEqual(len(page["tests"]["measured"]), 3)
+        self.assertEqual([use["skill"] for use in page["skill_log"]], ["data-validation", "cuda-kernels"])
+        self.assertTrue(page["usage"]["limits"])
+
+
+if __name__ == "__main__":
+    unittest.main()

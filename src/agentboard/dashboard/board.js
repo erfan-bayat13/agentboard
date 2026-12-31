@@ -1,10 +1,10 @@
 import {when} from '/shared.js';
 
 const $ = selector => document.querySelector(selector);
-const names = ['overview', 'review', 'evidence'];
+const views = ['overview', 'decisions', 'code', 'tests', 'skills', 'usage'], names = [...views, 'review'];
 const panels = {};
 const drafts = new Map(); // typed text and opened details, by panel and page
-let project = null, ref = null, depth = history.state?.depth ?? 0;
+let view = 'overview', project = null, ref = null, depth = history.state?.depth ?? 0;
 let opener = null, within = false; // what opened the details, and whether from another detail
 let latest = 0, loading = null, saving = false, pressed = null, submitted = null;
 
@@ -49,7 +49,6 @@ async function refresh(turn, done, form) {
   $('#stale').hidden = true;
   $('#status').textContent = (done ? done + ' ' : '') + `Updated ${when(project.generated_at, true)}`;
   frame();
-  names.forEach(name => name !== 'review' && draw(name, form));
   await show(first, form);
 }
 
@@ -74,21 +73,21 @@ async function save(path, body, done, form) {
 
 // Page
 
-const report = [
-  ['tests', p => p.tests?.reports?.length || p.tests?.changed_files?.length],
-  ['skills', p => p.skills?.length],
-  ['tokens', p => p.tokens?.total?.value != null]];
+const loose = item => item.review.freshness !== 'current' || !['accepted', 'dismissed'].includes(item.review.state);
 
 function frame() {
   const {project: {name}, warnings = []} = project;
-  const missing = report.filter(([, has]) => !has(project)).map(([label]) => label);
   const empty = !project.runs.length && !project.changes.files.length && !project.targets.length
     && !Object.keys(project.events).length;
   $('#name').textContent = name + (project.demo ? ' (demo)' : '');
   document.title = `${name} · AgentBoard`;
   $('#warnings').replaceChildren(...warnings.map(text => Object.assign(document.createElement('li'), {textContent: text})));
   $('#warnings').hidden = !warnings.length;
-  $('#unreported').textContent = missing.length ? `Not reported: ${missing.join(', ')}.` : '';
+  const found = tests => project.items.filter(item => item.kind === 'finding' && item.about_tests === tests && loose(item)).length;
+  for (const [name, n] of [['code', found(false)], ['tests', found(true)]]) {
+    const tab = document.querySelector(`.top [href="/#${name}"]`), label = tab.textContent.replace(/ \d+$/, '');
+    tab.innerHTML = label + (n ? ` <span data-tip="${n} worth a look">${n}</span>` : '');
+  }
   $('main').dataset.empty = empty;
   place();
 }
@@ -96,10 +95,9 @@ function frame() {
 function place() {
   const {empty} = $('main').dataset, detail = !!ref && !onOverview(ref);
   $('#detail').hidden = !detail;
-  $('#empty').hidden = empty !== 'true';
-  $('#overview').hidden = empty === 'true';
-  $('#evidence').hidden = empty === 'true';
-  $('#unreported').hidden = empty === 'true';
+  $('#empty').hidden = empty !== 'true' || view !== 'overview';
+  for (const name of views) $('#' + name).hidden = name !== view || name === 'overview' && empty === 'true';
+  for (const tab of document.querySelectorAll('.top nav a')) tab.toggleAttribute('aria-current', tab.hash === '#' + view);
   $('.seen').hidden = !project;
   $('#back').hidden = !detail || !within;
 }
@@ -131,6 +129,7 @@ async function draw(name, form) {
 
 const onOverview = ref => /^(workstream|milestone):/.test(ref);
 const address = ref => '#' + encodeURIComponent(ref);
+const home = () => location.pathname + (view === 'overview' ? '' : '#' + view);
 
 function current() {
   try {
@@ -158,12 +157,15 @@ function resolve(ref) {
 const parent = ref => project.milestones.find(entry => 'milestone:' + entry.id === ref)?.workstream;
 
 async function show(moved, form) {
+  const before = view, hash = location.hash.slice(1);
   ref = current();
   if (ref && project) ref = resolve(ref);
+  view = !ref ? (views.includes(hash) ? hash : 'overview') : onOverview(ref) ? 'overview' : history.state?.view ?? view;
   if (ref?.startsWith('run:')) return location.replace('/run?' + encodeURIComponent(ref.slice(4)));
   place();
   if (!project) return;
   const page = ref;
+  if (!moved || form || view !== before || !$('#' + view).dataset.page) draw(view, form);
   const drawn = ref && !onOverview(ref) ? draw('review', form) : null;
   if (!moved) return drawn;
   settle();
@@ -180,7 +182,7 @@ function settle() {
     return control.focus({preventScroll: true});
   }
   if (!ref && document.activeElement === document.body && !depth && !focus) return; // first load
-  const root = ref && !onOverview(ref) ? $('#review') : $('#overview');
+  const root = ref && !onOverview(ref) ? $('#review') : $('#' + view);
   const row = name => root.querySelector(`[data-ref="${CSS.escape(name)}"]`);
   const target = ref && onOverview(ref) && (row(ref) ?? row('workstream:' + parent(ref)));
   const start = target || root.querySelector('h1, h2') || root;
@@ -199,24 +201,24 @@ function open(next) {
   if (next.startsWith('run:')) return location.assign('/run?' + encodeURIComponent(next.slice(4)));
   within = !!ref && !onOverview(ref);
   if (!within) opener = key(pressed?.isConnected ? pressed : document.activeElement);
-  if (next !== ref) history.pushState({depth: ++depth}, '', address(next));
+  if (next !== ref) history.pushState({depth: ++depth, view}, '', address(next));
   $('#error').textContent = '';
   show(true);
 }
 
 // Leave the details and return to the control on the board that opened them.
 function close() {
-  if (depth > 0) history.pushState({depth: ++depth}, '', location.pathname);
-  else history.replaceState({depth: 0}, '', location.pathname);
+  if (depth > 0) history.pushState({depth: ++depth}, '', home());
+  else history.replaceState({depth: 0}, '', home());
   $('#error').textContent = '';
   show(false);
   const control = opener && find(opener);
-  (control ?? $('#overview')).focus({preventScroll: true});
+  (control ?? $('#' + view)).focus({preventScroll: true});
 }
 
 function back() {
   if (depth > 0) return history.back();
-  history.replaceState({depth: 0}, '', location.pathname);
+  history.replaceState({depth: 0}, '', home());
   show(true);
 }
 
@@ -273,7 +275,8 @@ const actions = {
   propose: body => save('/intent', body, 'Proposal saved.', submitted),
   markSeen: () => save('/visit', {seq: project?.as_of.seq, tree: project?.as_of.tree}, 'Marked as seen.'),
   code: (target, worktree) => call('/code?' + new URLSearchParams({target, worktree})),
-  run: id => call('/data?' + encodeURIComponent(id))
+  run: id => call('/data?' + encodeURIComponent(id)),
+  diff: (worktree, path) => call('/diff?' + new URLSearchParams({worktree, path}))
 };
 
 addEventListener('click', event => {
@@ -317,9 +320,11 @@ addEventListener('keydown', event => {
 
 history.scrollRestoration = 'manual';
 await Promise.all(names.map(async name => {
-  try { panels[name] = await import(`/${name}/${name}.js`); }
+  const folder = ['overview', 'review'].includes(name) ? name : 'pages';
+  try { panels[name] = await import(`/${folder}/${name}.js`); }
   catch (error) { console.error(error); }
 }));
 ref = current();
+if (views.includes(location.hash.slice(1))) view = location.hash.slice(1);
 place();
 load();

@@ -65,7 +65,7 @@ function mark(id, event, project, pins, colors) {
   if (event.type === 'decision') return {shape: 'decision', kind: color, ref, tip};
   if (event.type === 'milestone' && event.state === 'done') return {shape: 'milestone', kind: 'done', ref, tip};
   if (event.type === 'milestone' && event.state === 'blocked') return null; // drawn as a bar
-  if (['usage', 'finish', 'experiment'].includes(event.type)) return null;
+  if (['usage', 'meter', 'finish', 'experiment'].includes(event.type)) return null;
   return {shape: 'dot', kind: color, ref, tip};
 }
 
@@ -97,7 +97,7 @@ function row({thread, runs, blocked}, context) {
     if (bar.level < 0) bar.level = levels.length;
     levels[bar.level] = end;
   }
-  const used = events.filter(([, event]) => event.tokens), top = 30, base = top + Math.max(levels.length, 1) * 23, height = base + (used.length ? 28 : 8);
+  const used = context.every ? events.filter(([, event]) => event.tokens) : [], top = 30, base = top + Math.max(levels.length, 1) * 23, height = base + (used.length ? 28 : 8);
 
   let edge = -Infinity;
   const marks = events.map(([id, event]) => {
@@ -106,7 +106,7 @@ function row({thread, runs, blocked}, context) {
     const at = x(event.at), size = found.pin ? 11 : found.shape === 'dot' ? 4 : 8;
     const to = Math.min(Math.max(at, edge + size + 3, size), width - size);
     edge = to + size;
-    return `<g class="mark ${found.pin ? 'pin' : found.kind}" transform="translate(${to.toFixed(1)} 15)" ${attrs(found.tip, found.ref)}>
+    return `<g class="mark ${found.pin ? 'pin' : found.kind} ${context.every || found.pin || ['failed', 'milestone'].includes(found.shape) ? '' : 'minor'}" transform="translate(${to.toFixed(1)} 15)" ${attrs(found.tip, found.ref)}>
       <path class="lead" d="M0 ${size}L${(at - to).toFixed(1)} 13"/><circle class="hit" r="13"/>${found.pin
         ? `<circle r="11"/><text y="4.5" text-anchor="middle">${found.pin}</text>` : shapes[found.shape]}</g>`;
   }).join('');
@@ -152,11 +152,12 @@ function side(thread, project) {
     ${thread.next_action ? `<span data-tip="${escape('Next: ' + thread.next_action)}">Next: ${escape(thread.next_action)}</span>` : ''}</div>`;
 }
 
-export function timeline(project, pins, full) {
+// Without `every`, routine reports appear only when the reader points at a lane.
+export function timeline(project, pins, full, every = false) {
   const narrow = full < 760, width = Math.round(narrow ? full : full - 188 - 214), axis = range(project), colors = agents(project);
   const scale = at => (at - axis.from) / (axis.to - axis.from) * width;
   const peak = Math.max(...Object.values(project.events).map(event => event.tokens ?? 0), 1);
-  const context = {project, scale, width, pins, colors, axis, peak, ticks: ticks(axis)};
+  const context = {every, project, scale, width, pins, colors, axis, peak, ticks: ticks(axis)};
   const own = thread => project.runs.filter(run => run.thread === thread.id);
   const known = new Set(project.workstreams.map(stream => stream.id)), home = thread => thread.workstreams.find(id => known.has(id));
   const lane = (title, note, steps, rows) => `<section class="lane"><div class="name"><h3>${escape(title)}</h3>${note}${stations(steps)}</div><div class="rows">${rows}</div></section>`;
@@ -190,10 +191,10 @@ export function timeline(project, pins, full) {
     <div class="axis"><svg width="${width}" height="26" aria-hidden="true">${labels.map(tick => `<text class="${tick.day ? 'day' : ''}" x="${scale(tick.at).toFixed(1)}" y="17" text-anchor="middle">${escape(tick.label)}</text>`).join('')}
       ${axis.visit > axis.from ? `<text class="visit" x="${scale(axis.visit).toFixed(1)}" y="17">Your last visit</text>` : ''}</svg></div>
     ${drawn}<svg class="links" aria-hidden="true"></svg>
-    <ul class="legend">${[...colors].filter(([name]) => used.has(name)).map(([name, color]) => `<li><i class="${color}"></i>${escape(name)}</li>`).join('')}
+    <ul class="legend">${[...colors].filter(([name, color]) => used.has(name) && (every || drawn.includes(`class="${color}`) || drawn.includes(` ${color}`))).map(([name, color]) => `<li><i class="${color}"></i>${escape(name)}</li>`).join('')}
       ${[['a0', 'decision', 'decision'], ['passed', 'passed', 'test passed'], ['failed', 'failed', 'test failed'], ['done', 'milestone', 'milestone done']]
-        .filter(([, shape]) => drawn.includes(shapes[shape])).map(parts => key(...parts)).join('')}
-      ${drawn.includes('"use ') ? '<li><i class="column"></i>tokens used</li>' : ''}${axis.cut ? `<li>Nothing reported since ${when(axis.cut, true)}</li>` : ''}</ul></div>`;
+        .filter(([, shape]) => drawn.includes(shapes[shape]) && (every || ['failed', 'milestone'].includes(shape))).map(parts => key(...parts)).join('')}
+      ${drawn.includes('"use ') ? '<li><i class="column"></i>tokens used</li>' : ''}<li><label><input type="checkbox" name="every" ${every ? 'checked' : ''}>Show every report</label></li>${axis.cut ? `<li>Nothing reported since ${when(axis.cut, true)}</li>` : ''}</ul></div>`;
 }
 
 // Lines from a blocked milestone to the lane it waits for. They need the final layout.

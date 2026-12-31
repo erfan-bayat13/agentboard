@@ -84,7 +84,7 @@ The thread keeps both workers, both runs and all reports. Its question appears u
 
 Report an event time only if you know it, as `"occurred_at": "2026-12-31T06:45:00Z"` in the JSON. AgentBoard records the time of receipt itself.
 
-To try the dashboard with sample data, run `uv run agentboard demo --case overnight`, or `--case solo` for a project without any reports.
+To try the dashboard with sample data, run `uv run agentboard demo`, or add `--case solo` for a project without any reports.
 
 ## Finish
 
@@ -96,3 +96,38 @@ uv run agentboard -C "$repo" show "$run"
 ```
 
 You can still save reviews after finishing. A revision request records feedback locally. It does not send instructions to an agent.
+
+## Measure instead of report
+
+These commands need no language model and no coordinator.
+
+```sh
+agentboard init                     # instructions to paste into AGENTS.md or CLAUDE.md
+agentboard test -- pytest           # runs your command and stores its exit code
+agentboard test --junit report.xml --coverage coverage.json -- \
+  pytest --junitxml=report.xml --cov --cov-report=json
+```
+
+`agentboard test` returns the exit code of your command. Counts and coverage need the reports that the test tool writes during that run.
+
+**Skills.** `agentboard hook` reads the JSON of an agent's tool hook. It stores which skill was read and the first time a session edits each file. It stores no prompt, command or file content, and does nothing in a repository that does not use AgentBoard. For Claude Code, add this to `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Skill|Read|Edit|MultiEdit|Write|NotebookEdit|Bash",
+        "hooks": [{ "type": "command", "command": "agentboard hook", "async": true }]
+      }
+    ],
+    "UserPromptExpansion": [
+      { "hooks": [{ "type": "command", "command": "agentboard hook", "async": true }] }
+    ]
+  }
+}
+```
+
+Codex has a `PostToolUse` hook too. Use `agentboard hook --agent codex` there.
+
+**What is left.** Claude Code passes its plan limits to a [status line command](https://code.claude.com/docs/en/statusline). Set `agentboard statusline` as that command, and the Usage page shows the remaining allowance and when it resets. Other tools can send a `meter` event.

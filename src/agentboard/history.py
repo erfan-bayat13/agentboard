@@ -27,16 +27,26 @@ FIELDS = {
     },
     "briefing": set(),
     "progress": {"requirements"},
-    "decision": {"requirements"},
+    "decision": {"requirements", "reason", "alternatives"},
     "assessment": {"requirements", "verdict", "about"},
-    "usage": {"tokens", "phase"},
-    "skill": {"skill"},
+    "usage": {
+        "tokens", "phase", "model", "input", "output", "cache_read", "cache_write",
+        "cost_usd",
+    },
+    "meter": {"session", "model", "cost_usd", "context_percent", "limits"},
+    "skill": {"skill", "session"},
+    "edit": {"session"},
     "test": {"outcome", "tests", "behaviors"},
     "requirement_proposal": {"requirement", "kind", "text", "base_version"},
     "requirement_decision": {"proposal", "state"},
     "watch": {"target", "path", "selector", "active", "selected_version"},
     "review": {"item", "target", "worktree", "version", "state"},
 }  # fmt: skip
+# Written only by `agentboard test`, which measures them itself.
+MEASURED = {
+    "command", "exit_code", "seconds", "code", "counts", "failures", "coverage", "untested",
+}  # fmt: skip
+MACHINE = {"edit"}  # written only by `agentboard hook`
 HUMAN = {"requirement_decision", "watch", "review"}
 ENTITIES = ("workstream", "milestone", "thread", "experiment")
 REVIEW_STATES = ("pending", "accepted", "revision requested", "dismissed")
@@ -59,6 +69,7 @@ REQUIRED = {
     "progress": ("summary",),
     "usage": ("tokens",),
     "skill": ("skill",),
+    "edit": ("files",),
     "requirement_proposal": ("requirement", "kind", "text"),
     "requirement_decision": ("proposal", "state"),
     "watch": ("target", "path", "selector"),
@@ -67,6 +78,9 @@ REQUIRED = {
 NAMES = {"workstream", "milestone", "thread", "experiment", "requirement", "target"}
 TIMES = {"occurred_at", "started_at", "ended_at", "expected_end"}
 LISTS = {"files", "workstreams", "requirements", "about", "tests", "behaviors"}
+LISTS |= {"alternatives", "failures"}
+COUNTS = {"tokens", "base_version", "input", "output", "cache_read", "cache_write"}
+AMOUNTS = {"cost_usd", "context_percent", "seconds", "coverage"}
 
 
 class Conflict(ValueError):
@@ -109,10 +123,15 @@ def validate(body):
         raise ValueError("Unknown event type")
     if body.get("v") != 2:
         raise ValueError("Project events use version 2")
-    if extra := body.keys() - COMMON - FIELDS[kind]:
-        raise ValueError(f"Unknown field for {kind}: {', '.join(sorted(extra))}")
     source = body.get("source")
+    fields = FIELDS[kind] | (MEASURED if (kind, source) == ("test", "observed") else set())
+    if extra := body.keys() - COMMON - fields:
+        raise ValueError(f"Unknown field for {kind}: {', '.join(sorted(extra))}")
     allowed = {"human"} if kind in HUMAN else {"reported"}
+    if kind in ("test", "skill"):
+        allowed = {"observed", "reported"}
+    if kind in MACHINE:
+        allowed = {"observed"}
     if kind == "requirement_proposal":
         allowed = {"human", "reported"}
     if source not in allowed:
@@ -135,12 +154,16 @@ def validate(body):
             raise ValueError(f"{field} must be a list of text")
         if (kind, field) in CHOICES and value not in CHOICES[kind, field]:
             raise ValueError(f"Invalid {kind} {field}")
-        if field in ("tokens", "base_version") and not count(value):
+        if field in COUNTS and not count(value):
             raise ValueError(f"{field} must be a nonnegative integer")
+        if field in AMOUNTS and not amount(value):
+            raise ValueError(f"{field} must be a nonnegative number")
+        if field == "limits" and not (isinstance(value, list) and all(map(is_limit, value))):
+            raise ValueError("limits must be a list with name and used_percent")
         if field in (
             "agent", "role", "summary", "run", "title", "next_action", "question",
             "waiting_on", "launched_from", "result", "code_version", "phase",
-            "skill", "text", "proposal", "path", "version", "selected_version", "item",
+            "model", "session", "reason", "skill", "text", "proposal", "path", "version", "selected_version", "item",
         ) and not isinstance(value, str):  # fmt: skip
             raise ValueError(f"{field} must be text")
     blockers = body.get("blocked_by")
@@ -170,6 +193,21 @@ def count(value):
     return type(value) is int and 0 <= value <= 2**53 - 1
 
 
+def amount(value):
+    return type(value) in (int, float) and 0 <= value < 1e12
+
+
+def is_limit(value):
+    """One usage window, such as `{"name": "5 hours", "used_percent": 40}`."""
+    if not isinstance(value, dict) or value.keys() - {"name", "used_percent", "resets_at"}:
+        return False
+    if value.get("resets_at") is not None:
+        if not text(value["resets_at"]):
+            return False
+        moment(value["resets_at"])
+    return text(value.get("name")) and amount(value.get("used_percent"))
+
+
 def text_blocker(value):
     return isinstance(value, dict) and text(value.get("ref"))
 
@@ -188,6 +226,11 @@ def modern(body, run):
 def tree_digest(trees):
     """Identify the file state of all covered worktrees."""
     return hashlib.sha256(json.dumps(trees, sort_keys=True).encode()).hexdigest()
+
+
+def code_digest(tree):
+    """Identify the files of one worktree, to tell whether they changed since."""
+    return tree_digest({path: entry["hash"] for path, entry in tree.items()})
 
 
 def fold(records, runs=()):

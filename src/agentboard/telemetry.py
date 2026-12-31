@@ -4,7 +4,7 @@ Nothing here observes token use or skill access. Missing reports stay unknown.
 See docs/dev/contract.md, "Skills, tests and tokens".
 """
 
-from .history import claim, moment, thread_of
+from .history import claim, moment, shown_at, thread_of
 
 
 def usage(records, runs, state):
@@ -62,8 +62,11 @@ def skills(records, runs, state, evidence):
                 basis="reported", sources=[],
             ),
         )  # fmt: skip
-        entry["reports"] += 1
         entry["sources"].append("event:" + record["id"])
+        if body.get("source") == "observed":  # seen by a hook, see skill_log
+            entry["loads"] = claim((entry["loads"]["value"] or 0) + 1, "observed")
+            continue
+        entry["reports"] += 1
         # A report that cites no file is still a use. Its path is unknown.
         for path in dict.fromkeys(body.get("files") or [None]):
             entry["uses"].append(
@@ -73,7 +76,64 @@ def skills(records, runs, state, evidence):
                     timing=timing(record, path, records, evidence.get(body.get("run"))),
                 )
             )
+    for entry in result.values():
+        if not entry["reports"]:
+            entry["basis"] = "observed"
+        if entry["loads"]["value"]:
+            entry["loads"]["sources"] = entry["sources"]
     return list(result.values())
+
+
+def run_during(record, runs, evidence):
+    """The only run open in this worktree at that moment, else None."""
+    at = moment(record["received_at"])
+    found = [
+        run for run in runs
+        if run["worktree"] == record["worktree"] and moment(run["started"]) <= at
+        and (not (end := evidence[run["id"]]["finished"]) or at <= moment(end))
+    ]  # fmt: skip
+    return found[0] if len(found) == 1 else None
+
+
+def skill_log(records, runs, state, evidence):
+    """Every skill use with the files first edited after and before it, newest first.
+
+    For a use seen by a hook, the hook also saw the edits of that session, so the
+    order is observed. For a reported use it is inferred by `timing`.
+    """
+    by_id, result = {run["id"]: run for run in runs}, []
+    edits = [r for r in records if r["body"]["type"] == "edit"]
+    for record in reversed(records):
+        body = record["body"]
+        if body["type"] != "skill":
+            continue
+        seen = body["source"] == "observed"
+        run = by_id.get(body.get("run")) or (run_during(record, runs, evidence) if seen else None)
+        entry = dict(
+            event="event:" + record["id"], skill=body["skill"], agent=body.get("agent"),
+            at=shown_at(record), basis=body["source"], run=run and run["id"],
+            thread=body.get("thread") or (run and run["thread"]),
+            ready=[], late=[], unknown=[], edits=[],
+        )  # fmt: skip
+        if seen:
+            for edit in edits:
+                same = all(edit["body"].get(k) == body.get(k) for k in ("session", "agent"))
+                if same and body.get("session") and edit["worktree"] == record["worktree"]:
+                    path = edit["body"]["files"][0]
+                    entry["ready" if edit["seq"] > record["seq"] else "late"].append(path)
+                    entry["edits"].append(dict(path=path, at=shown_at(edit)))
+        else:
+            for path in dict.fromkeys(body.get("files") or []):
+                order = timing(record, path, records, evidence.get(body.get("run")))["value"]
+                entry[{"before": "ready", "after": "late"}.get(order, "unknown")].append(path)
+        result.append(entry)
+    return result
+
+
+def available_skills(trees, home):
+    """Skills kept in the repository itself. Skills installed elsewhere are not seen."""
+    tree = trees.get(home) or trees.get("main") or {}
+    return sorted({p.split("/")[-2] for p in tree if p.endswith("/SKILL.md")})
 
 
 def timing(record, path, records, run):
@@ -113,3 +173,60 @@ def timing(record, path, records, run):
     if run.get("current") is not None and digest(run["current"]) != start:
         return claim("before", "inferred", [skill])
     return unknown
+
+
+KINDS = ("input", "output", "cache_read", "cache_write")
+
+
+def spending(records, runs, state, now):
+    """Token kinds, models, cost and remaining allowance, as far as reported.
+
+    A meter reading holds the running total of one session, so only the latest one
+    per session counts. An agent with meter readings is not also charged for the
+    cost in its usage reports.
+    """
+    run_threads = {run["id"]: run.get("thread") for run in runs}
+    kinds, models, reports, costs, sessions, limits = {}, {}, [], [], {}, {}
+    for record in records:
+        body, event = record["body"], "event:" + record["id"]
+        if body["type"] == "usage" and body.get("tokens") is not None:
+            for kind in KINDS:
+                if body.get(kind) is not None:
+                    kinds[kind] = kinds.get(kind, 0) + body[kind]
+            model = body.get("model")
+            models[model] = models.get(model, 0) + body["tokens"]
+            if body.get("cost_usd") is not None:
+                costs.append((body["agent"], event, body["cost_usd"]))
+            reports.append(
+                dict(
+                    at=shown_at(record), agent=body.get("agent"), model=model,
+                    thread=thread_of(body, run_threads, state["experiment"]),
+                    phase=body.get("phase"), tokens=body["tokens"],
+                )
+            )  # fmt: skip
+        elif body["type"] == "meter":
+            at, agent = shown_at(record), body["agent"]
+            session = sessions.setdefault((agent, body.get("session")), dict(
+                agent=agent, session=body.get("session"), model=None, cost_usd=None,
+                context_percent=None,
+            ))  # fmt: skip
+            given = {k: body[k] for k in ("model", "cost_usd", "context_percent") if body.get(k) is not None}
+            session.update(given, at=at, event=event)
+            for limit in body.get("limits") or []:
+                resets = limit.get("resets_at")
+                limits[agent, limit["name"]] = dict(
+                    agent=agent, name=limit["name"], used_percent=limit["used_percent"],
+                    resets_at=resets, at=at,
+                    # After a reset the old reading says nothing about the new window.
+                    expired=bool(resets) and moment(resets) <= moment(now),
+                )  # fmt: skip
+    metered = {agent for (agent, _), s in sessions.items() if s["cost_usd"] is not None}
+    parts = [(event, cost) for agent, event, cost in costs if agent not in metered]
+    parts += [(s["event"], s["cost_usd"]) for s in sessions.values() if s["cost_usd"] is not None]
+    return dict(
+        cost_usd=claim(round(sum(c for _, c in parts), 4) if parts else None, "reported",
+                       [event for event, _ in parts]),
+        kinds=[dict(key=k, value=kinds[k]) for k in KINDS if k in kinds],
+        by_model=[dict(key=key, value=value) for key, value in models.items()],
+        reports=reports, sessions=list(sessions.values()), limits=list(limits.values()),
+    )  # fmt: skip

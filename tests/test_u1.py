@@ -38,7 +38,8 @@ class Assets(unittest.TestCase):
                     link = attrs.get("src") or attrs.get("href")
                     if link:
                         self.assertRegex(link, r"^/(?!/)")
-                        path = ROUTES.get(link, link[1:])
+                        page = link.split("#")[0]
+                        path = ROUTES.get(page, page[1:])
                         self.assertTrue((DASHBOARD / path).is_file(), path)
 
     def test_ids_used_by_the_shell_exist(self):

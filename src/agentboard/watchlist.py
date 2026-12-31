@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 
+from . import analysis
 from .history import claim, review_status
 
 
@@ -215,7 +216,7 @@ def targets(records, trees, evidence):
     return entries
 
 
-def merged_item(records, key, kind, summary, basis, hits):
+def merged_item(records, key, kind, summary, basis, hits, content=None):
     """Build one item from every run with this ID, given newest first as (run, file).
 
     The newest run supplies the run and thread. Files have one entry per worktree.
@@ -225,7 +226,7 @@ def merged_item(records, key, kind, summary, basis, hits):
         if file:
             files.setdefault(run["worktree"], file)
     files = [files[name] for name in sorted(files)]
-    content = [key, [[f["worktree"], f["path"], f["hash"]] for f in files], []]
+    content = content or [key, [[f["worktree"], f["path"], f["hash"]] for f in files], []]
     version = digest(json.dumps(content))
     review = review_status(version, records, item=key)
     unsettled = review["state"] == "pending" or review["freshness"] in ("stale", "unknown")
@@ -261,14 +262,83 @@ def scope_items(records, runs, evidence):
     ]
 
 
-def gap_items(records, runs, evidence):
+def comparisons(runs, evidence, trees, commit=None):
+    """What each run started from and the files as they are now, newest run first.
+
+    A finished run is compared with the live files too, so a problem that was
+    fixed since is no longer listed. A removed worktree keeps its last state.
+    """
+    found = [dict(evidence[run["id"]], id=run["id"], thread=run["thread"]) for run in runs]
+    if commit:
+        found.append(dict(commit, id=None, thread=None))
+    pairs = [(proof, trees.get(proof["worktree"], proof["current"])) for proof in found]
+    return [(proof, after) for proof, after in pairs if after is not None]
+
+
+def finding_items(records, compared):
+    """Deterministic findings. The user decides whether they matter, so none is
+    listed under "Needs you" by itself."""
+    hits, facts = {}, {}
+
+    def add(finding, run, files):
+        name = finding["name"] or finding["detail"]
+        key = "finding/" + digest(json.dumps([finding["rule"], finding["path"], name]))
+        hits.setdefault(key, []).extend((run, file) for file in files)
+        facts.setdefault(key, finding)
+
+    def seen(proof, after, path):
+        entry = after.get(path)
+        return dict(path=path, worktree=proof["worktree"], hash=entry and entry["hash"],
+                    evidence="unchanged" if entry else "missing")  # fmt: skip
+
+    for proof, after in compared:
+        paths = [file["path"] for file in proof["files"]]
+        for finding in analysis.check(proof["baseline"], after, paths):
+            add(finding, proof, [seen(proof, after, finding["path"])])
+    places = {}
+    for proof, after in compared:
+        for file in proof["files"] if proof["id"] and not proof["finished"] else ():
+            places.setdefault(file["path"], {}).setdefault(proof["worktree"], (proof, after))
+    for path, found in places.items():
+        if len(found) > 1:
+            names = ", ".join(sorted(found))
+            detail = f"{path} is being changed in {len(found)} worktrees: {names}"
+            finding = dict(rule="overlap", path=path, name=None, line=None, detail=detail)
+            for proof, after in found.values():
+                add(finding, proof, [seen(proof, after, path)])
+    return [
+        dict(
+            merged_item(
+                records, key, "finding", facts[key]["detail"], "observed", found,
+                [key, facts[key]["detail"]],
+            ),
+            rule=facts[key]["rule"], label=analysis.RULES[facts[key]["rule"]],
+            line=facts[key]["line"], about_tests=facts[key]["rule"] in analysis.TEST_RULES,
+        )
+        for key, found in hits.items()
+    ]  # fmt: skip
+
+
+def changed_files(compared):
+    """Files changed by the work, each from the latest run that touched it, without
+    their text."""
+    result = {}
+    for proof, _ in compared:
+        for file in proof["files"]:
+            key = proof["worktree"], file["path"]
+            kept = {k: file[k] for k in ("path", "status", "added", "removed", "functions", "tags")}
+            result.setdefault(key, dict(kept, worktree=proof["worktree"], run=proof["id"]))
+    return list(result.values())
+
+
+def gap_items(records, runs, evidence, seen=()):
     """Expected skills that no report in the run mentions. This relies on stored
     reports only, so it also holds for a run whose worktree was removed."""
     reported = {
         (r["body"].get("run"), r["body"]["skill"])
         for r in records
         if r["body"]["type"] == "skill"
-    }
+    } | {(use["run"], use["skill"]) for use in seen}
     hits = {}
     for run in runs:
         for skill in dict.fromkeys(evidence[run["id"]]["skills"]):

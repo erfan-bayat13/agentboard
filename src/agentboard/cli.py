@@ -8,15 +8,37 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import hook, statusline, testrun
 from .board import Board
-from .demo import demo, overnight, solo
-from .history import COMMON, FIELDS, HUMAN
+from .demo import demo, overnight, showcase, solo
+from .history import COMMON, FIELDS, HUMAN, MACHINE
 from .overview import project
 from .server import serve
 
-CASES = {"overnight": (overnight, "training-lab"), "solo": (solo, "my-tool")}
+CASES = {"showcase": (showcase, "training-lab"), "overnight": (overnight, "training-lab"), "solo": (solo, "my-tool")}
 OPTIONS = ("run", "thread", "state", "summary", "role")
 SET_HERE = ("v", "type", "source", "agent")
+
+
+GUIDE = """## Reporting to AgentBoard
+
+AgentBoard shows the user what changed and why. Report only what happened. It works
+without these reports, so never stop your work because a command failed.
+
+    run=$(agentboard start "The task in the user's words" --scope path/you/may/edit)
+    agentboard event decision --agent NAME --run "$run" --file PATH --summary "What you chose" \\
+      --json '{"reason": "Why", "alternatives": ["What you did not choose"]}'
+    agentboard test --run "$run" --agent NAME -- YOUR TEST COMMAND
+    agentboard event skill --agent NAME --run "$run" --file PATH --json '{"skill": "SKILL NAME"}'
+    agentboard event usage --agent NAME --run "$run" --json '{"tokens": 1200, "model": "MODEL"}'
+    agentboard finish "$run"
+
+- Report a decision when you pick a library, change an algorithm, add a dependency,
+  weaken a test or leave the scope. Cite requirements as "requirement:REQ-01@1".
+- Run tests through `agentboard test`, so the result is measured and not only claimed.
+- Ask with `agentboard event thread --thread ID --state waiting --json '{"question": "..."}'`.
+- Report a skill when you load it, before you edit. Skip this if `agentboard hook` is set up.
+- `agentboard project` prints the current state, `agentboard event --help` every field."""
 
 
 def event_help():
@@ -25,7 +47,7 @@ def event_help():
     kinds = [
         f"  {kind}: {', '.join(sorted(fields)) or '(no other fields)'}"
         for kind, fields in FIELDS.items()
-        if kind not in HUMAN
+        if kind not in HUMAN | MACHINE
     ]
     return "\n".join([f"Fields of every type: {common}", "Fields by type:", *kinds])
 
@@ -81,11 +103,29 @@ def run():
         event.add_argument("--" + name)
     commands.add_parser("finish").add_argument("run")
     commands.add_parser("show").add_argument("run", nargs="?")
+    commands.add_parser("init", help="set up this repository and print text for your agent")
+    commands.add_parser(
+        "statusline", help="store usage limits from Claude Code's status line JSON"
+    )
+    hooked = commands.add_parser(
+        "hook", help="record skill reads and first edits from an agent's tool hook"
+    )
+    hooked.add_argument("--agent", default="claude-code", help="who runs the hook")
+    test = commands.add_parser(
+        "test", help="run your tests and record the measured result",
+        usage="agentboard test [options] -- COMMAND",
+    )  # fmt: skip
+    for name in ("run", "thread", "agent"):
+        test.add_argument("--" + name)
+    test.add_argument("--behavior", action="append", default=[], help="what these tests show")
+    test.add_argument("--junit", help="JUnit XML your command writes, for counts")
+    test.add_argument("--coverage", help="coverage.py JSON or Cobertura XML your command writes")
+    test.add_argument("test_command", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     commands.add_parser("project", help="print the project state as JSON")
     for name in ("serve", "demo"):
         commands.add_parser(name).add_argument("--port", type=int, default=8765)
     commands.choices["demo"].add_argument(
-        "--case", choices=["sgd", *CASES], default="sgd"
+        "--case", choices=["sgd", *CASES], default="showcase"
     )
     a = parser.parse_args()
     if a.command == "demo":
@@ -94,6 +134,18 @@ def run():
                 return serve(demo(Path(tmp)), a.port, True)
             build, name = CASES[a.case]
             return serve(build(Path(tmp) / name), a.port, True)
+    if a.command == "hook":
+        # A hook must never get in the way of the agent, so every failure is quiet.
+        try:
+            hook.update(sys.stdin.read(), a.agent)
+        except Exception as error:
+            print("AgentBoard could not read this hook:", error, file=sys.stderr)
+        return
+    if a.command == "statusline":
+        try:
+            return print(statusline.update(sys.stdin.read()))
+        except (ValueError, AttributeError, TypeError):
+            return print("AgentBoard could not read the status line data")
     board = Board(a.C)
     for warning in board.warnings():
         print("Warning:", warning, file=sys.stderr)
@@ -103,6 +155,14 @@ def run():
         print(board.report(a.run, a.kind, a.agent, a.summary, a.file, a.tokens, a.id))
     elif a.command == "event":
         print(board.record(event_body(a), a.id))
+    elif a.command == "init":
+        print("Ready. Add this to the instructions of your coding agents:\n", file=sys.stderr)
+        print(GUIDE)
+    elif a.command == "test":
+        command = a.test_command[a.test_command[:1] == ["--"] :]
+        sys.exit(testrun.run(
+            board, command, a.run, a.thread, a.agent, a.behavior, a.junit, a.coverage
+        ))  # fmt: skip
     elif a.command == "finish":
         board.finish(a.run)
     elif a.command == "show":

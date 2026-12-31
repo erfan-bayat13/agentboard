@@ -141,18 +141,35 @@ function log(project) {
   }).join('')}</tbody></table></details>`;
 }
 
-let watcher;
+// One sentence for each of the other pages
+function glance(project) {
+  const {tests, code, usage, tokens, items, skill_log: skills} = project, late = skills.filter(use => use.late.length).length, last = tests.measured[0], open = kind => items.filter(item => item.kind === 'finding' && item.about_tests === kind
+    && !(item.review.freshness === 'current' && ['accepted', 'dismissed'].includes(item.review.state)));
+  const names = found => list([...new Set(found.map(item => item.label.toLowerCase()))].slice(0, 3)), decided = items.filter(item => item.kind === 'decision').length;
+  const notes = (found, none) => found.length ? `<b>${count(found.length, 'thing')} worth a look:</b> ${escape(names(found))}.` : none;
+  const result = last && (last.counts ? ['passed', 'failed', 'skipped'].filter(name => last.counts[name]).map(name => `${last.counts[name]} ${name}`).join(', ') || 'No tests ran' : last.outcome);
+  const tight = usage.limits.filter(limit => !limit.expired).sort((a, b) => b.used_percent - a.used_percent)[0];
+  const rows = [
+    ['decisions', 'Decisions', decided ? `${count(decided, 'decision')} reported by agents.` : 'No decision was reported.'],
+    ['code', 'Code', `${count(code.files.length, 'file')} changed. ${notes(open(false), code.files.length ? 'The rules found nothing to point out.' : '')}`],
+    ['tests', 'Tests', `${last ? `Last measured run: ${escape(result)}${last.code_current === false ? ', but files changed since' : ''}.` : 'No test run was measured.'} ${notes(open(true), '')}`],
+    ['skills', 'Skills', skills.length ? `${escape(list([...new Set(skills.map(use => use.skill))]))} loaded.${late ? ` <b>${count(late, 'time')} after the code was already edited.</b>` : ''}` : 'No skill use is known.'],
+    ['usage', 'Usage', `${tokens.total.value == null ? 'No tokens reported.' : count(tokens.total.value, 'token') + ' reported.'} ${tight ? `${Math.max(0, Math.round(100 - tight.used_percent))}% of the ${escape(tight.name)} limit is left.` : 'What is left is unknown.'}`]];
+  return `<h2>The rest at a glance</h2><ul class="glance">${rows.map(([name, title, html]) => `<li><a href="/#${name}">${title}</a><p>${html}</p></li>`).join('')}</ul>`;
+}
+
+let watcher, every = false;
 export async function render(root, project, actions) {
   const waiting = decisions(project), pins = new Map(waiting.filter(entry => entry.item).map(entry => [entry.item.id, entry])), slots = [];
   const calls = new Map(), once = (key, start) => calls.get(key) ?? calls.set(key, start()).get(key);
   const context = {project, slot: load => `<div data-slot="${slots.push(load) - 1}"><p class="fine">Loading the change…</p></div>`,
     actions: {run: id => once('run ' + id, () => actions.run(id)), code: (id, tree) => once(`code ${id} ${tree}`, () => actions.code(id, tree))}};
-  root.innerHTML = `<div class="night"><div class="wide">${headline(project, waiting)}<div class="board"></div></div></div>
-    <div class="wide">${log(project)}
-    <h2 id="needs">Needs you</h2>${waiting.length ? `<div class="decisions">${waiting.map(entry => card(entry, context)).join('')}</div>` : '<p class="fine">Nothing is waiting for you.</p>'}</div>`;
+  root.innerHTML = `<div class="wide">${headline(project, waiting)}<div class="board"></div>${log(project)}
+    <h2 id="needs">Needs you</h2>${waiting.length ? `<div class="decisions">${waiting.map(entry => card(entry, context)).join('')}</div>` : '<p class="fine">Nothing is waiting for you.</p>'}
+    ${glance(project)}</div>`;
   const board = root.querySelector('.board');
   const paint = () => {
-    board.innerHTML = timeline(project, pins, board.clientWidth || 1184);
+    board.innerHTML = timeline(project, pins, board.clientWidth || 1184, every);
     connect(board, project);
   };
   paint();
@@ -162,6 +179,7 @@ export async function render(root, project, actions) {
     watcher = new ResizeObserver(() => { if (board.clientWidth !== width) { width = board.clientWidth; paint(); } });
     watcher.observe(board);
   }
+  root.onchange = event => { if (event.target.name === 'every') { every = event.target.checked; paint(); root.querySelector('[name=every]').focus(); } };
   root.onclick = event => {
     const control = event.target.closest('[data-open]');
     if (control) actions.open(control.dataset.open);

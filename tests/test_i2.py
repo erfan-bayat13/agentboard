@@ -159,7 +159,7 @@ class ScenarioTest(Case):
         self.assertEqual(conflict["files"][0]["evidence"], "unchanged")
         self.assertEqual(
             (conflict["run"]["value"], conflict["run"]["basis"], conflict["about"]),
-            ("a1b2c3d4e5f6", "inferred", []),
+            ("a1b2c3d4e5f6", "inferred", ["event:ov-26"]),
         )
         self.assertEqual(
             [(r["id"], r["finished"], r["worktree"]) for r in page["runs"]],

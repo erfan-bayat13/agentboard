@@ -60,16 +60,16 @@ function render() {
   $('#intro').innerHTML = `<div class="row">${badge(data.finished ? 'Finished' : 'In progress')} Run ${run.id}, started ${new Date(run.started).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}, ${seconds < 3600 ? '' : Math.floor(seconds/3600) + ' h '}${Math.floor(seconds/60)%60} min</div>
     <h1>${escape(run.task)}</h1>Scope &nbsp; ${data.scope.map(badge).join('') || 'Unspecified'}`;
   const usage = data.events.filter(e => e.type === 'usage');
-  const used = data.events.filter(e => e.type === 'skill').map(e => e.summary);
+  const used = data.events.filter(e => e.type === 'skill').map(e => e.skill || e.summary);
   const skills = [...new Set([...data.skills,...used])];
   const tests = data.events.filter(e => e.type === 'test');
   $('aside').innerHTML = `<article class="dark"><div class="row">Reported tokens</div>
     <h2>${number(data.tokens)}</h2>
-    ${usage.map(e => `<div class="row">${escape(e.summary)}, ${escape(e.agent)}<strong>${number(e.tokens)}</strong></div>
+    ${usage.map(e => `<div class="row">${escape([e.summary || e.phase, e.agent].filter(Boolean).join(', '))}<strong>${number(e.tokens)}</strong></div>
     <progress max="${data.tokens || 1}" value="${e.tokens}"></progress>`).join('')}
     <footer>Only reported usage is counted.</footer></article>
     <article><h4>Skills</h4>${skills.map(s => `<p class="row">${escape(s)}<span class="status ${used.includes(s) ? '' : 'amber'}">${used.includes(s) ? 'Reported' : 'Unconfirmed'}</span></p>`).join('') || 'Unknown'}
-    <hr><h4>Reported tests</h4>${tests.map(e => `<p>${escape(e.agent)}: ${escape(e.summary)}</p>`).join('') || 'Unknown'}</article>
+    <hr><h4>Tests</h4>${tests.map(e => `<p>${escape(e.summary)} <small>${e.source === 'observed' ? 'measured' : 'reported'}${e.agent ? ', ' + escape(e.agent) : ''}</small></p>`).join('') || 'Unknown'}</article>
     <article><h4>${data.files.length} changed ${data.files.length === 1 ? 'file' : 'files'}</h4>
     ${data.files.slice(0,6).map(f => `<p class="row">${escape(f.path)}<span>${f.status}</span></p>`).join('')}
     <footer>Compared with the start snapshot. Changes may come from any contributor.</footer></article>`;
