@@ -147,6 +147,19 @@ class Review(unittest.TestCase):
         review["freshness"] = "current"
         self.assertIn("checked>", self.page("item:e17"))
 
+    def test_an_unclear_citation_never_shows_the_current_text(self):
+        item = self.project["items"][1]
+        for ref, words in (
+            ("requirement:REQ-01", "Cited REQ-01 without a version."),
+            ("requirement:REQ-01@2", "a version that was never accepted."),
+            ("requirement:REQ-09@1", "not an open or accepted requirement."),
+        ):
+            with self.subTest(ref):
+                item["requirements"] = [ref]
+                html = self.page("item:e17")
+                self.assertIn(words, html)
+                self.assertNotIn("Keep SGD</blockquote>", html)
+
     def test_outdated_proposals_can_only_be_rejected(self):
         proposal = dict(
             id="p1", kind="constraint", text="<b>Allow AdamW</b>", base_version=None,

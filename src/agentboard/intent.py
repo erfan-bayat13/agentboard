@@ -5,6 +5,7 @@ Everything here is pure. The rules are in docs/dev/contract.md.
 
 import hashlib
 import json
+from itertools import count
 
 from .history import Conflict, claim, moment, review_status, shown_at, thread_of
 from .repository import UNREADABLE
@@ -177,6 +178,40 @@ def citation(ref):
     """Split `requirement:REQ-01@1`. The version is None if it cannot be read."""
     name, _, version = ref.removeprefix("requirement:").partition("@")
     return name, int(version) if version.isdecimal() and len(version) < 10 else None
+
+
+def cite(ref, requirements):
+    """The accepted version a report names, as (version, current, problem).
+
+    Without exactly that version there is only a problem in words. The current text
+    never stands in for it.
+    """
+    label = ref.removeprefix("requirement:")
+    name, version = citation(ref)
+    entry = next((r for r in requirements if r["id"] == name), None)
+    if not entry:
+        return None, None, f"Cited {label}, which is not an open or accepted requirement"
+    if not label.partition("@")[2]:
+        return None, None, f"Cited {name} without a version"
+    if not entry["accepted"]:
+        return None, None, f"Cited {label}, but {name} was never accepted"
+    said = next((old for old in entry["history"] if old["version"] == version), None)
+    if not said:
+        return None, None, f"Cited {label}, a version that was never accepted"
+    return said, entry["accepted"], None
+
+
+def next_requirement(records):
+    """The first free REQ number. A number already proposed, rejected or cited is not
+    free, so an old citation cannot come to mean a new requirement."""
+    used = set()
+    for body in (record["body"] for record in records):
+        names = [body["requirement"]] if body["type"] == "requirement_proposal" else []
+        names += [citation(ref)[0] for ref in body.get("requirements") or []]
+        for prefix, _, number in (name.partition("-") for name in names):
+            if prefix.upper() == "REQ" and number.isdecimal() and len(number) < 10:
+                used.add(int(number))
+    return f"REQ-{next(n for n in count(1) if n not in used):02}"
 
 
 def citations_current(cited, accepted):

@@ -124,6 +124,7 @@ States:
 | `experiments` | State, times, origin, result, `code_version`, last update, `overdue` | reported, `overdue` inferred |
 | `runs` | ID, task, start, finish, thread, worktree. Details stay in `/data` | existing `runs`, thread and worktree are new |
 | `requirements` | Accepted version, history, open proposals | human and reported |
+| `next_requirement` | First `REQ` number never proposed or cited, offered for a new requirement | inferred |
 | `items` | Assessments, decisions, questions, scope warnings and gaps, with thread, run, evidence, version, review and `needs_you` | mixed |
 | `changes` | What changed since the visit | mixed |
 | `targets` | Selected critical code and its status. Source text comes from `/code` | human and observed |
@@ -222,6 +223,7 @@ requirement:REQ-01@1  <- cited by <-  assessment event  -> files[] {path, hash}
 
 - **Acceptance.** A proposal names the `base_version` it amends, or `null` for a new requirement. Accepting it creates the next version. If another version was accepted first, the server answers 409 and the proposal stays open. Old versions are never edited or removed. An agent can only propose. Each open proposal has `id`, `kind`, `text`, `base_version`, `agent`, `at`, `outdated`, `basis` and `sources`.
 - **Assessments** cite an exact requirement version. After an amendment the old assessment still points to `@1` and gets `requirement_current: false`. It is not silently re-evaluated.
+- **Citations** always show the text of the cited version, followed by "Changed since" and the current text if it was amended. A citation of an unknown requirement, without a version, or of a version that was never accepted says so. It never shows the current text and never counts as an agreement.
 - **Item version** is the SHA-256 of canonical JSON containing the item ID, the sorted worktree names, paths and current hashes of its files, and the currently accepted version of each cited requirement. Any change yields a new version.
 - **Target version** is the hash of the selected text, so edits elsewhere in the file do not reopen it.
 - **Evidence state** compares the hash at report time with the current one: `unchanged`, `changed`, `missing`, or `unknown` for old events with no captured hash and for files that cannot be read.
@@ -279,7 +281,7 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 
 **Without a run,** changes are compared with the last commit and `since_commit` is `true`. `code.files` lists every changed file once, against the last run that changed it.
 
-**Proof.** `proof[]` has one entry per run, newest first, or one entry without a run for work since the last commit. Its `steps` are `asked`, `chose`, `changed`, `tested` and `you`. The request is `given`. Each later step has a `state`:
+**Proof.** `proof[]` has one entry per run, newest first, or one entry without a run for work since the last commit. Its `steps` are `asked`, `chose`, `changed`, `tested` and `you`. The request is `given`. Its `detail` holds the cited requirement versions. Each later step has a `state`:
 
 | State | Meaning |
 | --- | --- |
@@ -367,6 +369,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
  "requirements":[
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
  ],
+ "next_requirement":"REQ-02",
  "proof":[
   {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null}},"steps":[
    {"key":"asked","state":"given","summary":"Write the FFT kernel","detail":null,"basis":"reported","ref":"run:0f1e2d3c4b5a","sources":[]},
@@ -376,7 +379,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
    {"key":"you","state":"missing","summary":"Not reviewed","detail":"No decision to review","basis":"unknown","ref":null,"sources":[]}
   ]},
   {"run":"a1b2c3d4e5f6","thread":"stabilize","worktree":"main","finished":"2026-12-30T20:05:00Z","stops_at":"chose","acceptance":null,"steps":[
-   {"key":"asked","state":"given","summary":"Fix training instability while keeping SGD","detail":"You agreed: Keep SGD","basis":"reported","ref":"run:a1b2c3d4e5f6","sources":[]},
+   {"key":"asked","state":"given","summary":"Fix training instability while keeping SGD","detail":"You agreed: Keep SGD (REQ-01@1)","basis":"reported","ref":"run:a1b2c3d4e5f6","sources":[]},
    {"key":"chose","state":"broken","summary":"Switched to AdamW to stabilize updates","detail":"Conflicts with what you agreed","basis":"reported","ref":"item:e17","sources":["event:e09","event:e17"]},
    {"key":"changed","state":"proven","summary":"train.py","detail":"+1 −1","basis":"observed","ref":"run:a1b2c3d4e5f6","sources":[]},
    {"key":"tested","state":"missing","summary":"No test reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
@@ -509,7 +512,7 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
 | `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `run` for old callers | 409 if outdated |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |
-| `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose. Proposing never accepts | 409 if `base_version` is outdated |
+| `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose, with `new: true` for a new ID. Proposing never accepts | 409 if `base_version` is outdated, or if a `new` ID was ever proposed. 400 if the text is blank or longer than 1,600 characters |
 | `POST /watch` | `target`, `path`, `selector`, `active` | Path must be inside the worktree |
 
 A `selector` is `{"kind":"file"}`, `{"kind":"function","name":"Trainer.step"}` or `{"kind":"lines","start":10,"end":42,"hash":"…"}`. The line hash lets B4 find moved text or report it missing.
