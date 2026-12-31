@@ -76,7 +76,7 @@ The user rejected the visual design during this check. Rows that judge the scree
 - Likely file: `src/agentboard/board.py`, `root_of` returns its own folder without checking that it exists.
 - Test: `test_worktree_serving_the_page_is_removed`.
 
-### Q1-3 · Medium · The run page accepts code the user has not seen · does not block
+### Q1-3 · Medium · The run page accepts code the user has not seen · fixed 2026-12-31
 
 1. Report an assessment on `parser.py` in an open run and open `/run`.
 2. Edit `parser.py`. Do not refresh.
@@ -86,6 +86,7 @@ The user rejected the visual design during this check. Rows that judge the scree
 - Actual: saved without a message, and the run page shows accepted. The project page is safe: it shows the review as unknown and still asks for attention.
 - The contract allows reviews without a version for this page, so this is a gap in the design.
 - Likely files: `src/agentboard/dashboard/run.js`, `src/agentboard/server.py`.
+- Tests: `tests/integration/test_reviews.py`.
 
 ### Q1-4 · Low · The run page can show the run chosen before · fixed 2026-12-31
 
@@ -95,9 +96,9 @@ Choose run A, then run B while A is still loading. If A answers last, the page r
 
 Open `/run`, restart the server, type a note and save. The message advises a refresh, and Refresh clears the note. The project page keeps it. Likely file: `run.js`.
 
-### Q1-6 · Low · Two tabs can overwrite each other's review · does not block
+### Q1-6 · Low · Two tabs can overwrite each other's review · fixed 2026-12-31
 
-Open the same item in two tabs. Accept in one, dismiss in the other. The second save wins without a notice, because the evidence version is the same. Both reviews stay in the store. The contract does not cover this case.
+Open the same item in two tabs. Accept in one, dismiss in the other. The second save wins without a notice, because the evidence version is the same. Both reviews stay in the store. The contract does not cover this case. Tests: `test_two_tabs` and its variants in `tests/integration/test_reviews.py`.
 
 ### Q1-7 · Low · Small gaps · do not block
 

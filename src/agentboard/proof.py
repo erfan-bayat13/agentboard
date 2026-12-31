@@ -4,7 +4,7 @@ The request itself is `given`. Every later step is `proven`, `weak`, `broken` or
 or the user decided counts as proven. An agent's word alone is weak. No model is used.
 """
 
-from .history import code_digest, moment, review_status, shown_at
+from .history import answers, code_digest, moment, review_status, shown_at
 from .intent import cite
 
 SETTLED = ("accepted", "dismissed")
@@ -165,7 +165,8 @@ def acceptance(run, proof, waiting, records):
     current = proof["current"]
     changed = {f["path"]: current[f["path"]] if f["path"] in current else dict(hash="") for f in proof["files"]}
     item, version = "task/" + run["id"], code_digest(changed)
-    return dict(item=item, version=version, review=review_status(version, records, item=item))
+    return dict(item=item, version=version, review=review_status(version, records, item=item),
+                answers=answers(version, records, item=item))  # fmt: skip
 
 
 def reviewed(choices, scope, whole):

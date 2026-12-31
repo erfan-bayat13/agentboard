@@ -1,5 +1,5 @@
 // The overview: one sentence, the board over time, then the decisions that wait for the user.
-import {against, basis, citation, escape, text, when} from '/shared.js';
+import {against, basis, citation, escape, seen, text, when} from '/shared.js';
 import {connect, duration, timeline} from '/overview/timeline.js';
 
 const words = value => value ? String(value).replaceAll('_', ' ') : 'unknown';
@@ -155,9 +155,9 @@ function proofStep(step, held, whole) {
     <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${proofWords[step.state] ? `<span class="unseen">${proofWords[step.state]}</span>` : ''}${whole ? accept(whole) : ''}</div></li>`;
 }
 
-function accept({item, version, review}) {
+function accept({item, review}) {
   const done = review.state === 'accepted' && review.freshness === 'current';
-  return `<button class="accept" data-accept="${escape(item)}" data-version="${escape(version)}" data-state="${done ? 'pending' : 'accepted'}">${done ? 'Undo' : 'Accept this task'}</button>`;
+  return `<button class="accept" data-accept="${escape(item)}" data-state="${done ? 'pending' : 'accepted'}">${done ? 'Undo' : 'Accept this task'}</button>`;
 }
 
 function proofRow(task) {
@@ -220,7 +220,10 @@ export async function render(root, project, actions) {
   root.onchange = event => { if (event.target.name === 'every') { every = event.target.checked; paint(); root.querySelector('[name=every]').focus(); } };
   root.onclick = event => {
     const answer = event.target.closest('[data-accept]');
-    if (answer) return void actions.review({item: answer.dataset.accept, version: answer.dataset.version, state: answer.dataset.state, note: ''}).catch(() => {});
+    if (answer) {
+      const whole = project.proof.find(task => task.acceptance?.item === answer.dataset.accept).acceptance;
+      return void actions.review({item: whole.item, version: whole.version, seen: seen(whole), state: answer.dataset.state, note: ''}).catch(() => {});
+    }
     const control = event.target.closest('[data-open]');
     if (control) actions.open(control.dataset.open);
   };

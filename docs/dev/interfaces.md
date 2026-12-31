@@ -28,7 +28,7 @@ Event references are written `event:<id>`. Functions never read files, the clock
 | B6 | `verification.py` | `tests(records, runs, evidence)` |
 | F1 | `demo.py`, `fixtures/` | `demo(path)` unchanged · `overnight(path, through=44)` · `solo(path)`, each returning a `Board` |
 
-Every item has all fields shown in the contract example: `id`, `kind`, `thread`, `run`, `about`, `needs_you`, `summary`, `verdict`, `requirements`, `requirement_current`, `files`, `version`, `review`, `basis`, `sources`.
+Every item has all fields shown in the contract example: `id`, `kind`, `thread`, `run`, `about`, `needs_you`, `summary`, `verdict`, `requirements`, `requirement_current`, `files`, `version`, `review`, `answers`, `basis`, `sources`.
 
 **Selected text.** The version of a selection is the SHA-256 hex digest of its exact text in UTF-8. For a function this is every line from its first decorator, or `def` if it has none, to its last line, joined with `\n` and without a final newline. For a line range it is those lines, joined the same way. For a whole file it is the file's `hash`.
 
@@ -46,7 +46,7 @@ export function render(root, project, actions) {}
 | `review/review.js` | Decision page, thread page, code and review (U3) |
 | `evidence/evidence.js` | Tests, skills, tokens (U4) |
 
-`actions` has `ref` (the open reference, such as `item:e17`), `open(ref)`, `back()`, `refresh()`, `review({item | target, worktree, version, state, note})`, `markSeen()`, `decide({proposal, state})`, `propose({requirement, kind, text, base_version})`, `code(target, worktree)` and `run(id)`. The calls that load or save return promises. A 409 rejects with `error.conflict === true` and the page reloads its data without discarding typed text.
+`actions` has `ref` (the open reference, such as `item:e17`), `open(ref)`, `back()`, `refresh()`, `review({item | target, worktree, version, seen, state, note})`, `markSeen()`, `decide({proposal, state})`, `propose({requirement, kind, text, base_version})`, `code(target, worktree)` and `run(id)`. The calls that load or save return promises. A 409 rejects with `error.conflict === true` and the page reloads its data without discarding typed text.
 
 `shared.js` exports `escape`, `when`, `basis` and `text(event, project)`. All text from reports and repositories is untrusted. The content security policy forbids inline scripts and styles. Each panel has its own stylesheet beside its script, with every rule scoped to the panel's ID. `board.css` holds the shared styles. `target:<id>` names no worktree, so its page shows every `targets` entry with that ID.
 

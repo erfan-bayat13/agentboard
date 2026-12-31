@@ -9,7 +9,7 @@ import json
 import re
 
 from . import analysis
-from .history import claim, review_status
+from .history import answers, claim, review_status
 
 
 def digest(text):
@@ -209,11 +209,17 @@ def targets(records, trees, evidence):
                     id=target, worktree=worktree, path=body["path"],
                     selector=body["selector"], status=found["status"],
                     version=version, selected_version=selected, review=review,
+                    answers=answers(version, records, target=target, worktree=worktree),
                     needs_you=needs_you, basis="observed",
                     sources=["event:" + record["id"]],
                 )
             )  # fmt: skip
     return entries
+
+
+def shared_version(key):
+    """The version of an item that several runs can share. Its ID fixes the content."""
+    return digest(json.dumps([key, [], []]))
 
 
 def merged_item(records, key, kind, summary, basis, hits, content=None):
@@ -226,8 +232,7 @@ def merged_item(records, key, kind, summary, basis, hits, content=None):
         if file:
             files.setdefault(run["worktree"], file)
     files = [files[name] for name in sorted(files)]
-    content = content or [key, [[f["worktree"], f["path"], f["hash"]] for f in files], []]
-    version = digest(json.dumps(content))
+    version = digest(json.dumps(content)) if content else shared_version(key)
     review = review_status(version, records, item=key)
     unsettled = review["state"] == "pending" or review["freshness"] in ("stale", "unknown")
     newest = hits[0][0]
@@ -236,7 +241,8 @@ def merged_item(records, key, kind, summary, basis, hits, content=None):
         run=claim(newest["id"], "observed"), about=[],
         needs_you=kind == "scope" and unsettled,
         summary=summary, verdict=None, requirements=[], requirement_current=None,
-        files=files, version=version, review=review, basis=basis, sources=[],
+        files=files, version=version, review=review,
+        answers=answers(version, records, item=key), basis=basis, sources=[],
     )  # fmt: skip
 
 

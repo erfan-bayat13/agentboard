@@ -233,7 +233,7 @@ class ScenarioTest(Case):
         body = dict(item=item["id"], version=item["version"], state="accepted", note="fine")
         self.assertEqual(client.post("/review", body)[0], 200)
         [old] = client.get("/data")["items"]  # the run page shows the same review
-        self.assertEqual((old["review"]["state"], old["review"]["summary"]), ("accepted", "fine"))
+        self.assertEqual((old["review"]["state"], old["review"]["note"]), ("accepted", "fine"))
         self.write(board, "S2", "solo")
         [new] = client.get("/project")["items"]
         self.assertNotEqual(new["id"], item["id"])
@@ -495,12 +495,14 @@ class RouteTest(Case):
         run = client.get("/data")
         item = next(i for i in run["items"] if i.get("type") == "assessment")
         body = dict(run=run["run"], item=item["id"], state="revision requested", note="Keep SGD")
-        self.assertEqual(client.post("/review", body), (200, {}))
+        # Q1-3: without a version nobody could tell what was reviewed, so it is refused.
+        self.assertEqual(client.post("/review", body)[0], 400)
+        body["version"] = item["version"]
+        self.assertEqual(client.post("/review", body)[0], 200)
         self.assertEqual(client.post("/review", dict(body, item="nope"))[0], 400)
         self.assertEqual(client.post("/review", dict(body, run=[1]))[0], 400)
-        # Without a version the project page cannot tell what was reviewed.
         review = one(client.get("/project")["items"], item["id"])["review"]
-        self.assertEqual((review["state"], review["freshness"]), ("revision requested", "unknown"))
+        self.assertEqual((review["state"], review["freshness"]), ("revision requested", "current"))
         self.assertEqual(len([e for e in client.get("/data")["events"] if e["type"] == "review"]), 1)
 
     def test_review_survives_restart(self):

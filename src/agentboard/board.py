@@ -9,7 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .history import ID, modern, validate
+from . import intent, watchlist
+from .history import ID, Conflict, answers, check_seen, modern, review_status, validate
 from .history import REVIEW_STATES as STATES
 from .repository import UNREADABLE, changes, last_commit, snapshot
 
@@ -216,8 +217,17 @@ class Board:
             raise ValueError("Unknown run")
         return row
 
-    def append(self, run, body, key=None, at=None):
-        """Store one event. Repeating an ID with the same body changes nothing."""
+    def position(self):
+        """The number of the newest record, to pass as `after` when saving."""
+        with self.connect() as db:
+            return db.execute("SELECT coalesce(max(seq), 0) FROM records").fetchone()[0]
+
+    def append(self, run, body, key=None, at=None, after=None):
+        """Store one event. Repeating an ID with the same body changes nothing.
+
+        With `after`, refuse if another process saved an answer about the same subject
+        since that position. This closes the gap between checking and saving.
+        """
         worktree = self.run_row(run)["worktree"] if run else self.worktree
         file = body.get("file")
         observed = self.observe(worktree, body.get("files") or ([file] if file else []))
@@ -231,6 +241,13 @@ class Board:
                 if tuple(existing) != (run, encode(body)):
                     raise ValueError("Event ID already used")
                 return key
+            for name in ("item", "target", "requirement", "proposal"):
+                if after is not None and body.get(name) and db.execute(
+                    "SELECT 1 FROM records WHERE seq>? AND json_extract(body,'$.type')=?"
+                    f" AND json_extract(body,'$.{name}')=?",
+                    (after, body["type"], body[name]),
+                ).fetchone():  # fmt: skip
+                    raise Conflict("Another answer was saved at the same moment")
             if (
                 run
                 and body["type"] != "review"
@@ -261,12 +278,12 @@ class Board:
                 result[path] = None
         return result
 
-    def record(self, body, key=None, at=None):
+    def record(self, body, key=None, at=None, after=None):
         """Store a project event, version 2 of the contract."""
         validate(body)
         if key is not None and not ID.fullmatch(key):
             raise ValueError("Invalid event ID")
-        return self.append(body.get("run"), body, key, at)
+        return self.append(body.get("run"), body, key, at, after)
 
     def records(self):
         """All events in order, without file snapshots."""
@@ -424,17 +441,29 @@ class Board:
         body = dict(v=1, type="finish", source="observed", snapshot=snapshot(root))
         self.append(run, body, key, at)
 
-    def review(self, run, item, state, note, version=None):
+    def review(self, run, item, state, note, version=None, seen=None):
+        """Store a review of an item as this run shows it. A finished run is frozen.
+
+        The server always passes the version its page showed. Without one nothing is
+        compared, and the review counts as given for an unknown version.
+        """
+        after = None if version is None else self.position()
         if state not in STATES or not isinstance(note, str):
             raise ValueError("Invalid review")
-        if item not in {i["id"] for i in self.read(run)["items"]}:
+        found = next((i for i in self.read(run)["items"] if i["id"] == item), None)
+        if not found:
+            if item.startswith(("scope/", "skill/")):
+                raise Conflict("The evidence changed since this page was loaded")
             raise ValueError("Unknown review item")
         body = dict(
             v=1, type="review", source="review", item=item, state=state, summary=note
         )
         if version is not None:
+            if version != found["version"]:
+                raise Conflict("The evidence changed since this page was loaded")
+            check_seen(found["answers"], seen)
             body["version"] = version
-        self.append(run, body)
+        return self.append(run, body, after=after)
 
     def read(self, key=None):
         runs = self.runs()
@@ -452,12 +481,14 @@ class Board:
                 )
             ]
         end = next((e for e in events if e["type"] == "finish"), None)
+        records = self.records()
         root = self.root_of(row["worktree"])
         scope, skills = json.loads(row["scope"]), json.loads(row["skills"])
-        files, items, unavailable = [], [], None
+        files, items, unavailable, trees = [], [], None, {}
         if end or root:
             current = end.pop("snapshot") if end else snapshot(root)
             files, items = changes(json.loads(row["baseline"]), current, scope)
+            trees = {row["worktree"]: current}
         else:
             unavailable = "The worktree of this run was removed. Its changes are unknown."
         used = {e["summary"] for e in events if e["type"] == "skill"}
@@ -470,14 +501,18 @@ class Board:
                         summary=f"No usage reported for {skill}",
                     )
                 )
-        reviews = {}
+        # The version and the answers of an item are calculated as on the board.
+        for item in items:
+            item["version"] = version = watchlist.shared_version(item["id"])
+            item["review"] = review_status(version, records, item=item["id"])
+            item["answers"] = answers(version, records, item=item["id"])
+        reports = {r["id"]: r for r in records}
+        accepted = intent.accepted_versions(records)
         for e in events:
             if e["type"] in ("assessment", "decision"):
-                items.append(e.copy())
-            if e["type"] == "review" and e.get("item"):
-                reviews[e["item"]] = e
-        for item in items:
-            item["review"] = reviews.get(item["id"], {"state": "pending"})
+                shown, _ = intent.standing(reports[e["id"]], trees, accepted, records)
+                del shown["files"]
+                items.append(e | shown)
         usage = [e["tokens"] for e in events if e["type"] == "usage"]
         return dict(
             project=self.main_root.name,
