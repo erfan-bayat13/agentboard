@@ -14,10 +14,10 @@ Open the loopback URL printed in your terminal. The demo creates a temporary Git
 
 ## Use it in your project
 
-Install it from this checkout, then connect a project once.
+With uv, Git and Python 3.11+, install it from GitHub, then connect a project once.
 
 ```sh
-uv tool install .
+uv tool install git+https://github.com/erfan-bayat13/agentboard
 cd /path/to/your/project
 agentboard setup
 ```
@@ -57,3 +57,7 @@ The Python runtime uses the standard library. The dashboard needs no frontend bu
 Start in the same checkout. [AGENTS.md](AGENTS.md) defines the shared workflow and [CLAUDE.md](CLAUDE.md) imports it. [STATUS.md](STATUS.md) summarizes the project. Each [current thread](docs/dev/threads/) has its own report so parallel agents can update different files.
 
 Before switching, ask the outgoing assistant to checkpoint its thread. A portable resume prompt for any assistant is “Read AGENTS.md and STATUS.md, check all current threads and the working tree, then resume the thread named …”. For another checkout, transfer the code and notes together through your normal Git workflow. Private chats and uncommitted changes do not follow a branch automatically.
+
+## License
+
+[MIT](LICENSE). The bundled font has its own license next to it.
