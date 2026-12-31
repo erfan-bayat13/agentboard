@@ -114,7 +114,7 @@ Open the same item in two tabs. Accept in one, dismiss in the other. The second 
 - A repository without commits, and names with spaces, quotes, line breaks, emoji, other scripts and 200 characters.
 - 40 threads, 40 runs, 300 files and 1,000 reports: `/project` takes 0.35 to 0.65 s and about 550 kB.
 - 60 page loads while files were constantly replaced: no failure.
-- About 60 malformed events and requests: refused or stored harmlessly, and `/project` still worked. This includes the cases listed in [i2.md](threads/i2.md).
+- About 60 malformed events and requests: refused or stored harmlessly, and `/project` still worked. This includes the cases listed in [i2.md](threads/archive/i2.md).
 
 ## Still needs a person
 
