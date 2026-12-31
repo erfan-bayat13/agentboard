@@ -42,7 +42,7 @@ function renderList() {
   if (tab === 0) content = data.items.map(itemCard).join('') || empty('No review items. Check Files for observed changes.');
   if (tab === 1) content = data.files.map(f => `<article>${[f.status,...f.tags].map(badge).join('')}
     ${f.functions?.length ? '<p>Changed functions · ' + escape(f.functions.join(', ')) + '</p>' : ''}
-    ${diff(f)}</article>`).join('') || empty('No changes since the run started.');
+    ${diff(f)}</article>`).join('') || empty(data.unavailable ? 'Changes unknown.' : 'No changes since the run started.');
   if (tab === 2) content = data.events.map(e => {
     const target = e.item && data.items.find(i => i.id === e.item);
     return `<article><div class="row">${badge(e.agent || e.source)} ${escape(e.type)} <time>${time(e.time)}</time></div>
@@ -84,7 +84,7 @@ async function load(run = '') {
     data = next;
     data.items.sort((a,b) => Number(b.type === "assessment") - Number(a.type === "assessment"));
     render();
-    $('#error').textContent = '';
+    $('#error').textContent = data.unavailable || '';
   } catch (e) { $('#error').textContent = e.message; }
 }
 $('nav').onclick = e => {

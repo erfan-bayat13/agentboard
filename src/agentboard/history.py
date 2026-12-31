@@ -1,0 +1,283 @@
+"""Project events: validation, and the state computed from them.
+
+Everything here is pure. Storage lives in board.py. The rules are in
+docs/dev/contract.md.
+"""
+
+import hashlib
+import json
+import re
+from datetime import datetime
+
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+COMMON = {"v", "type", "source", "agent", "role", "summary", "occurred_at"}
+COMMON |= {"run", "thread", "files"}
+FIELDS = {
+    "workstream": {"workstream", "title"},
+    "milestone": {
+        "milestone", "workstream", "title", "state", "blocked_by", "remove",
+    },
+    "thread": {
+        "title", "state", "workstreams", "next_action", "question", "waiting_on",
+        "remove",
+    },
+    "experiment": {
+        "experiment", "title", "state", "launched_from", "started_at", "ended_at",
+        "expected_end", "result", "code_version",
+    },
+    "briefing": set(),
+    "progress": {"requirements"},
+    "decision": {"requirements"},
+    "assessment": {"requirements", "verdict", "about"},
+    "usage": {"tokens", "phase"},
+    "skill": {"skill"},
+    "test": {"outcome", "tests", "behaviors"},
+    "requirement_proposal": {"requirement", "kind", "text", "base_version"},
+    "requirement_decision": {"proposal", "state"},
+    "watch": {"target", "path", "selector", "active", "selected_version"},
+    "review": {"item", "target", "worktree", "version", "state"},
+}  # fmt: skip
+HUMAN = {"requirement_decision", "watch", "review"}
+ENTITIES = ("workstream", "milestone", "thread", "experiment")
+REVIEW_STATES = ("pending", "accepted", "revision requested", "dismissed")
+CHOICES = {
+    ("milestone", "state"): ("planned", "active", "blocked", "done"),
+    ("thread", "state"): ("active", "waiting", "blocked", "review", "done"),
+    ("experiment", "state"): (
+        "queued", "running", "succeeded", "failed", "cancelled", "unknown",
+    ),
+    ("assessment", "verdict"): ("conflict", "consistent", "unclear"),
+    ("test", "outcome"): ("passed", "failed"),
+    ("requirement_decision", "state"): ("accepted", "rejected"),
+    ("requirement_proposal", "kind"): ("constraint", "preference", "acceptance"),
+    ("review", "state"): REVIEW_STATES,
+}  # fmt: skip
+REQUIRED = {
+    "assessment": ("verdict", "summary"),
+    "briefing": ("summary",),
+    "decision": ("summary",),
+    "progress": ("summary",),
+    "usage": ("tokens",),
+    "skill": ("skill",),
+    "requirement_proposal": ("requirement", "kind", "text"),
+    "requirement_decision": ("proposal", "state"),
+    "watch": ("target", "path", "selector"),
+    "review": ("state",),
+}
+NAMES = {"workstream", "milestone", "thread", "experiment", "requirement", "target"}
+TIMES = {"occurred_at", "started_at", "ended_at", "expected_end"}
+LISTS = {"files", "workstreams", "requirements", "about", "tests", "behaviors"}
+
+
+class Conflict(ValueError):
+    """The evidence or requirement changed since the page was shown (HTTP 409)."""
+
+
+def claim(value, basis, sources=()):
+    """A value that can be unknown on its own. Unknown always means None."""
+    if value is None:
+        basis, sources = "unknown", ()
+    return dict(value=value, basis=basis, sources=list(sources))
+
+
+def hashes(trees):
+    """Drop file contents from live trees, for visits and digests."""
+    return {
+        name: {path: entry["hash"] for path, entry in tree.items()}
+        for name, tree in trees.items()
+    }
+
+
+def moment(text):
+    """Parse an ISO 8601 time. Times without a zone are ambiguous, so reject them."""
+    value = datetime.fromisoformat(text)
+    if value.tzinfo is None:
+        raise ValueError(f"Time needs a zone: {text}")
+    return value
+
+
+def shown_at(record):
+    """The reporter's time, unless it is missing or later than its receipt."""
+    claimed = record["body"].get("occurred_at")
+    received = record["received_at"]
+    return claimed if claimed and moment(claimed) <= moment(received) else received
+
+
+def validate(body):
+    kind = body.get("type")
+    if kind not in FIELDS:
+        raise ValueError("Unknown event type")
+    if body.get("v") != 2:
+        raise ValueError("Project events use version 2")
+    if extra := body.keys() - COMMON - FIELDS[kind]:
+        raise ValueError(f"Unknown field for {kind}: {', '.join(sorted(extra))}")
+    source = body.get("source")
+    allowed = {"human"} if kind in HUMAN else {"reported"}
+    if kind == "requirement_proposal":
+        allowed = {"human", "reported"}
+    if source not in allowed:
+        raise ValueError(f"{kind} cannot have source {source}")
+    if source == "reported" and not text(body.get("agent")):
+        raise ValueError("Agent required")
+    for field in REQUIRED.get(kind, ()) + ((kind,) if kind in ENTITIES else ()):
+        if body.get(field) in (None, ""):
+            raise ValueError(f"{kind} requires {field}")
+    for field, value in body.items():
+        if value is None:
+            continue
+        if field in NAMES and not (text(value) and ID.fullmatch(value)):
+            raise ValueError(f"Invalid {field} ID")
+        if field in TIMES:
+            if not text(value):
+                raise ValueError(f"Invalid {field}")
+            moment(value)
+        if field in LISTS and not (isinstance(value, list) and all(map(text, value))):
+            raise ValueError(f"{field} must be a list of text")
+        if (kind, field) in CHOICES and value not in CHOICES[kind, field]:
+            raise ValueError(f"Invalid {kind} {field}")
+        if field in ("tokens", "base_version") and not count(value):
+            raise ValueError(f"{field} must be a nonnegative integer")
+        if field in (
+            "agent", "role", "summary", "run", "title", "next_action", "question",
+            "waiting_on", "launched_from", "result", "code_version", "phase",
+            "skill", "text", "proposal", "path", "version", "selected_version", "item",
+        ) and not isinstance(value, str):  # fmt: skip
+            raise ValueError(f"{field} must be text")
+    if not all(map(text_blocker, body.get("blocked_by") or [])):
+        raise ValueError("Each blocked_by entry needs a ref")
+    remove = body.get("remove") or {}
+    if not isinstance(remove, dict) or not all(
+        field in FIELDS[kind] & {"workstreams", "blocked_by"}
+        and isinstance(values, list)
+        and all(map(text, values))
+        for field, values in remove.items()
+    ):
+        raise ValueError("Invalid remove")
+    if kind == "review" and bool(body.get("item")) == bool(body.get("target")):
+        raise ValueError("Review one item or one target")
+    if kind == "watch" and not isinstance(body["selector"], dict):
+        raise ValueError("Invalid selector")
+
+
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def count(value):
+    return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def text_blocker(value):
+    return isinstance(value, dict) and text(value.get("ref"))
+
+
+def modern(body, run):
+    """Present a version 1 body with version 2 field names."""
+    body = dict(body, run=run)
+    if body["v"] == 1:
+        file = body.pop("file", None)
+        body["files"] = [file] if file else []
+        if body["type"] == "skill":
+            body["skill"] = body["summary"]
+    return body
+
+
+def tree_digest(trees):
+    """Identify the file state of all covered worktrees."""
+    return hashlib.sha256(json.dumps(trees, sort_keys=True).encode()).hexdigest()
+
+
+def fold(records, runs=()):
+    """Compute the current entities. Records must be in sequence order."""
+    state = {kind: {} for kind in ENTITIES}
+    run_threads = {run["id"]: run.get("thread") for run in runs}
+    for record in records:
+        body = record["body"]
+        if body["type"] in ENTITIES:
+            patch(state[body["type"]], record)
+    for thread in state["thread"].values():
+        thread["contributors"], thread["last_update"] = set(), None
+        if thread["question"] and not thread["waiting_on"]:
+            thread["waiting_on"] = "you"
+    for record in records:
+        body = record["body"]
+        name = thread_of(body, run_threads, state["experiment"])
+        thread = state["thread"].get(name)
+        if thread and body.get("source") == "reported":
+            thread["contributors"].add(body["agent"])
+            thread["last_update"] = dict(
+                event="event:" + record["id"], at=shown_at(record), agent=body["agent"]
+            )
+    for thread in state["thread"].values():
+        thread["contributors"] = sorted(thread["contributors"])
+    return state
+
+
+def thread_of(body, run_threads, experiments):
+    experiment = experiments.get(body.get("experiment"), {})
+    return (
+        body.get("thread") or run_threads.get(body.get("run")) or experiment.get("thread")
+    )
+
+
+def patch(entities, record):
+    """Apply one report. Omitted fields stay, null clears, lists merge."""
+    body = record["body"]
+    kind = body["type"]
+    fields = FIELDS[kind] - {"remove", kind}
+    if kind == "experiment":
+        fields = fields | {"thread"}
+    entity = entities.setdefault(
+        body[kind],
+        dict(
+            {f: [] if f in ("workstreams", "blocked_by") else None for f in fields},
+            id=body[kind], sources=[], set_by={}, set_at={}, late=set(),
+        ),
+    )  # fmt: skip
+    event, at = "event:" + record["id"], shown_at(record)
+    if body.get("state") not in (None, "blocked") and "blocked_by" in fields:
+        entity["blocked_by"] = []
+    for field in fields & body.keys():
+        value = body[field]
+        if field == "workstreams":
+            value = list(dict.fromkeys(entity[field] + value)) if value else []
+        elif field == "blocked_by":
+            merged = {b["ref"]: b for b in entity[field] + value} if value else {}
+            value = list(merged.values())
+        elif field in entity["set_at"]:
+            late = moment(at) < moment(entity["set_at"][field])
+            (entity["late"].add if late else entity["late"].discard)(field)
+        entity[field] = value
+        entity["set_by"][field], entity["set_at"][field] = event, at
+    for field, gone in (body.get("remove") or {}).items():
+        entity[field] = [
+            v for v in entity[field] if (v if isinstance(v, str) else v["ref"]) not in gone
+        ]
+    entity["sources"].append(event)
+    entity["updated_at"] = at
+    entity["out_of_order"] = bool(entity["late"])
+
+
+def review_status(version, records, item=None, target=None, worktree="main"):
+    """The latest review and whether it still describes the current evidence."""
+    latest = None
+    for record in records:
+        body = record["body"]
+        if body["type"] == "review" and (
+            body.get("item") == item
+            if item
+            else body.get("target") == target
+            and (body.get("worktree") or "main") == worktree
+        ):
+            latest = body
+    if not latest:
+        return dict(state="pending", freshness="none", note=None)
+    if item and item.startswith("scope/"):
+        freshness = "current"
+    elif not latest.get("version"):
+        freshness = "unknown"
+    else:
+        freshness = "current" if latest["version"] == version else "stale"
+    return dict(
+        state=latest["state"], freshness=freshness, note=latest.get("summary")
+    )

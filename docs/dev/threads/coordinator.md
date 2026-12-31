@@ -11,7 +11,8 @@ Editing: STATUS.md, docs/dev/. The user is closing the other sessions and contin
 - Goal: take the first milestone from agreed design to a verified dashboard.
 - Latest result: D1–D4 reconciled in [dashboard-plan.md](../dashboard-plan.md). All four reports were ready for review with no active writer.
 - G1 passed. The user chose core first (AB-020). D1–D4 threads are archived.
-- Next concrete action: finish [B1](b1.md), then F1.
+- B1 is done. The user asked for parallel subagents.
+- Next concrete action: review wave 2 of the [plan](../dashboard-plan.md#build-order), commit it, then start wave 3.
 
 ## Checkpoints
 

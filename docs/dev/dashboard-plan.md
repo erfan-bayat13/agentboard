@@ -41,7 +41,16 @@ With core first, B5, B6 and U4 come directly afterwards. They are the parts that
 
 ## Build order
 
-One session is doing the work, so tasks run in sequence. This order replaces the parallel waves in [tasks.md](tasks.md). File ownership there still shows which file each task belongs in.
+On 2026-12-31 the user asked for subagents to build components side by side. The coordinator reviews and commits their work. [Interfaces](interfaces.md) fixes the names they share.
+
+| Wave | Tasks | Starts after |
+| --- | --- | --- |
+| 1 | B1 | G1 |
+| 2 | F1, B2, B3, B4, B5, B6, U1 | B1 |
+| 3 | I1 with I2, U2, U3 | Wave 2 reviewed |
+| 4 | Q1 | Wave 3 reviewed |
+
+B5 and B6 move into wave 2, because they no longer delay anything. Their panel, U4, still follows the core (AB-020).
 
 | Step | Task | Finished when |
 | --- | --- | --- |

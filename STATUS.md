@@ -2,7 +2,7 @@
 
 Updated 2026-12-31 10:27 UTC · Phase 1 (design) done · Phase 2 (core build) started
 
-**Resume here.** Read the [dashboard plan](docs/dev/dashboard-plan.md), then the [coordinator thread](docs/dev/threads/coordinator.md). One Claude Code session now coordinates and builds. Current task: [B1 storage](docs/dev/threads/b1.md).
+**Resume here.** Read the [dashboard plan](docs/dev/dashboard-plan.md), then the [coordinator thread](docs/dev/threads/coordinator.md). One Claude Code session now coordinates and builds. B1 storage is done. Seven components are being built in parallel by subagents, one thread file each.
 
 ## Where the project stands
 

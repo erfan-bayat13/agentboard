@@ -18,7 +18,7 @@ Open the loopback URL printed in your terminal. The demo creates a temporary Git
 
 The dashboard compares working files against a run's start snapshot. It shows diffs, changed Python functions, scope warnings and reports from one or more agents. A coordinator can flag a conflict with the original task. AgentBoard does not infer general requirement violations from code. Tokens, skills and tests depend on reports. Use Refresh to update an active run.
 
-AgentBoard runs in infrastructure you control. The prototype listens on loopback and sends no telemetry to AgentBoard or model providers. Real runs persist in `agentboard.sqlite` inside the worktree's Git metadata directory. Snapshots can include source text and secrets from tracked files and non-ignored untracked files. There is no automatic expiration. Treat the database as sensitive. Your coding agent has its own data handling settings.
+AgentBoard runs in infrastructure you control. The prototype listens on loopback and sends no telemetry to AgentBoard or model providers. Real runs persist in `agentboard.sqlite` inside the repository's shared Git directory. All linked worktrees of a repository use the same file, and history the first prototype saved in a linked worktree is copied in automatically. Snapshots can include source text and secrets from tracked files and non-ignored untracked files. There is no automatic expiration. Treat the database as sensitive. Your coding agent has its own data handling settings.
 
 ## Repository layout
 

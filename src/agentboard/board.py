@@ -1,15 +1,17 @@
 """Run storage, event ingestion and review state."""
 
 import json
+import os
 import sqlite3
 import subprocess
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .history import ID, modern, validate
+from .history import REVIEW_STATES as STATES
 from .repository import changes, snapshot
-
-STATES = ("pending", "accepted", "revision requested", "dismissed")
 
 
 def now():
@@ -20,72 +22,336 @@ def encode(obj):
     return json.dumps(obj, sort_keys=True, allow_nan=False)
 
 
+def linked_name(folder):
+    """Name a linked worktree without colliding with the main one."""
+    return "linked/main" if folder == "main" else folder
+
+
+def run_view(body):
+    """Give version 2 events the fields the run page reads."""
+    if body["v"] == 2:
+        body["file"] = next(iter(body.get("files") or []), None)
+        if body["type"] == "skill":
+            body["summary"] = body["skill"]
+    return body
+
+
+def copy_store(db, path, worktree):
+    """Copy one old store. Any conflict raises, and the caller rolls back."""
+    source = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        for row in source.execute(
+            "SELECT id,task,started,scope,skills,baseline FROM runs ORDER BY rowid"
+        ):
+            mine = db.execute(
+                "SELECT id,task,started,scope,skills,baseline,worktree FROM runs WHERE id=?",
+                row[:1],
+            ).fetchone()
+            if mine and tuple(mine) != (*row, worktree):
+                raise ValueError(f"run {row[0]} already exists with different content")
+            if not mine:
+                db.execute(
+                    """INSERT INTO runs(id,task,started,scope,skills,baseline,worktree)
+                    VALUES(?,?,?,?,?,?,?)""",
+                    (*row, worktree),
+                )
+        for row in source.execute("SELECT id,run,time,body FROM events ORDER BY rowid"):
+            mine = db.execute(
+                "SELECT id,run,time,body FROM records WHERE id=?", row[:1]
+            ).fetchone()
+            if mine and tuple(mine) != row:
+                raise ValueError(f"event {row[0]} already exists with different content")
+            if not mine:
+                db.execute(
+                    """INSERT INTO records(id,run,time,body,worktree,observed,imported)
+                    VALUES(?,?,?,?,?,'{}',1)""",
+                    (*row, worktree),
+                )
+    finally:
+        source.close()
+
+
 class Board:
+    """One store per repository, shared by all of its linked worktrees."""
+
     def __init__(self, path):
         def git(*args):
-            return subprocess.check_output(
-                ["git", "-C", path, "rev-parse", *args], text=True
-            ).rstrip("\n")
+            return subprocess.check_output(["git", "-C", path, *args], text=True)
 
-        self.root = Path(git("--show-toplevel"))
-        self.db = Path(git("--absolute-git-dir")) / "agentboard.sqlite"
-        with self.connect() as db:
-            db.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS runs(
-                    id TEXT PRIMARY KEY, task TEXT, started TEXT, scope TEXT, skills TEXT, baseline TEXT);
-                CREATE TABLE IF NOT EXISTS events(
-                    id TEXT PRIMARY KEY, run TEXT, time TEXT, body TEXT);
-                CREATE INDEX IF NOT EXISTS by_run ON events(run);
-            """
-            )
+        def parse(*args):
+            return Path(git("rev-parse", "--path-format=absolute", *args).rstrip("\n"))
 
+        self.root = parse("--show-toplevel")
+        self.git_dir = parse("--git-common-dir")
+        self.db = self.git_dir / "agentboard.sqlite"
+        own = parse("--git-dir")
+        self.worktree = "main" if own == self.git_dir else linked_name(own.name)
+        first = git("worktree", "list", "--porcelain").splitlines()[0]
+        self.main_root = Path(first.removeprefix("worktree "))
+        self.prepare()
+        self.copy_old_stores()
+
+    @contextmanager
     def connect(self):
         db = sqlite3.connect(self.db, timeout=10)
         db.row_factory = sqlite3.Row
-        return db
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
-    def start(self, task, scope=(), skills=()):
-        key = uuid.uuid4().hex[:12]
+    def prepare(self):
+        """Create the tables, moving events from the prototype's table if present."""
+        with self.connect() as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
+            if {"records", "visits", "imports"} <= tables and "events" not in tables:
+                return
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS runs(
+                    id TEXT PRIMARY KEY, task TEXT, started TEXT, scope TEXT,
+                    skills TEXT, baseline TEXT)"""
+            )
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(runs)")}
+            for name, kind in (("thread", "TEXT"), ("worktree", "TEXT DEFAULT 'main'")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS records(
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+                    run TEXT, time TEXT NOT NULL, body TEXT NOT NULL,
+                    worktree TEXT NOT NULL, observed TEXT NOT NULL,
+                    imported INTEGER NOT NULL DEFAULT 0)"""
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS records_run ON records(run)")
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS visits(
+                    id INTEGER PRIMARY KEY, at TEXT, through_seq INTEGER, trees TEXT)"""
+            )
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS imports(
+                    worktree TEXT PRIMARY KEY, stamp TEXT, warning TEXT)"""
+            )
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'"
+            ).fetchone():
+                db.execute(
+                    """INSERT INTO records(id,run,time,body,worktree,observed)
+                    SELECT id,run,time,body,'main','{}' FROM events ORDER BY rowid"""
+                )
+                db.execute("DROP TABLE events")
+
+    def copy_old_stores(self):
+        """Copy history the prototype saved inside linked worktrees."""
+        old = {
+            linked_name(p.parent.name): p
+            for p in sorted(self.git_dir.glob("worktrees/*/agentboard.sqlite"))
+        }
+        with self.connect() as db:
+            known = {r["worktree"]: r["stamp"] for r in db.execute("SELECT * FROM imports")}
+        for gone in known.keys() - old.keys():
+            with self.connect() as db:
+                db.execute("DELETE FROM imports WHERE worktree=?", (gone,))
+        for name, path in old.items():
+            info = path.stat()
+            stamp = f"{info.st_size}/{info.st_mtime_ns}"
+            if known.get(name) == stamp:
+                continue
+            warning = None
+            try:
+                with self.connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    copy_store(db, path, name)
+            except (ValueError, sqlite3.DatabaseError) as error:
+                warning = f"History in worktree {name} was not copied: {error}"
+            with self.connect() as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO imports VALUES(?,?,?)", (name, stamp, warning)
+                )
+
+    def warnings(self):
+        with self.connect() as db:
+            return [
+                r[0]
+                for r in db.execute(
+                    "SELECT warning FROM imports WHERE warning IS NOT NULL ORDER BY worktree"
+                )
+            ]
+
+    def root_of(self, worktree):
+        """The folder of a worktree, or None if it no longer exists."""
+        if worktree == self.worktree:
+            return self.root
+        if worktree == "main":
+            return self.main_root if self.main_root.is_dir() else None
+        admin = self.git_dir / "worktrees" / worktree.removeprefix("linked/")
+        try:
+            pointer = (admin / "gitdir").read_text().rstrip("\n")
+        except OSError:
+            return None
+        root = (admin / pointer).parent
+        return root.resolve() if (root / ".git").exists() else None
+
+    def start(self, task, scope=(), skills=(), thread=None, key=None, at=None):
+        if thread is not None and not ID.fullmatch(thread):
+            raise ValueError("Invalid thread ID")
+        key = key or uuid.uuid4().hex[:12]
+        values = (
+            key, task, at or now(), encode(scope), encode(skills),
+            encode(snapshot(self.root)), thread, self.worktree,
+        )  # fmt: skip
         with self.connect() as db:
             db.execute(
-                "INSERT INTO runs VALUES(?,?,?,?,?,?)",
-                (
-                    key,
-                    task,
-                    now(),
-                    encode(scope),
-                    encode(skills),
-                    encode(snapshot(self.root)),
-                ),
+                """INSERT INTO runs(id,task,started,scope,skills,baseline,thread,worktree)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                values,
             )
         return key
 
-    def append(self, run, body, key=None):
+    def run_row(self, run):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM runs WHERE id=?", (run,)).fetchone()
+        if not row:
+            raise ValueError("Unknown run")
+        return row
+
+    def append(self, run, body, key=None, at=None):
+        """Store one event. Repeating an ID with the same body changes nothing."""
+        worktree = self.run_row(run)["worktree"] if run else self.worktree
+        file = body.get("file")
+        observed = self.observe(worktree, body.get("files") or ([file] if file else []))
         key = key or uuid.uuid4().hex
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM runs WHERE id=?", (run,)).fetchone():
-                raise ValueError("Unknown run")
             existing = db.execute(
-                "SELECT run, body FROM events WHERE id=?", (key,)
+                "SELECT run, body FROM records WHERE id=?", (key,)
             ).fetchone()
             if existing:
                 if tuple(existing) != (run, encode(body)):
                     raise ValueError("Event ID already used")
                 return key
             if (
-                body["type"] != "review"
+                run
+                and body["type"] != "review"
                 and db.execute(
-                    "SELECT 1 FROM events WHERE run=? AND json_extract(body,'$.type')='finish'",
+                    "SELECT 1 FROM records WHERE run=? AND json_extract(body,'$.type')='finish'",
                     (run,),
                 ).fetchone()
             ):
                 raise ValueError("Run already finished")
             db.execute(
-                "INSERT INTO events VALUES(?,?,?,?)", (key, run, now(), encode(body))
+                """INSERT INTO records(id,run,time,body,worktree,observed)
+                VALUES(?,?,?,?,?,?)""",
+                (key, run, at or now(), encode(body), worktree, encode(observed)),
             )
         return key
+
+    def observe(self, worktree, files):
+        """Hash reported files now. None means missing, an absent key means unknown."""
+        root = self.root_of(worktree)
+        if not files or not root:
+            return {}
+        seen = snapshot(root, set(files))
+        result = {path: entry["hash"] for path, entry in seen.items()}
+        for path in files:
+            target = root / path
+            inside = target.parent.resolve().is_relative_to(root.resolve())
+            if path not in seen and inside and not os.path.lexists(target):
+                result[path] = None
+        return result
+
+    def record(self, body, key=None, at=None):
+        """Store a project event, version 2 of the contract."""
+        validate(body)
+        if key is not None and not ID.fullmatch(key):
+            raise ValueError("Invalid event ID")
+        return self.append(body.get("run"), body, key, at)
+
+    def records(self):
+        """All events in order, without file snapshots."""
+        with self.connect() as db:
+            return [
+                dict(
+                    seq=r["seq"],
+                    id=r["id"],
+                    received_at=r["time"],
+                    worktree=r["worktree"],
+                    observed=json.loads(r["observed"]),
+                    imported=bool(r["imported"]),
+                    body=modern(json.loads(r["body"]), r["run"]),
+                )
+                for r in db.execute(
+                    """SELECT seq,id,run,time,worktree,observed,imported,
+                    json_remove(body,'$.snapshot') AS body FROM records ORDER BY seq"""
+                )
+            ]
+
+    def runs(self):
+        """All runs, newest first."""
+        with self.connect() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    """SELECT id,task,started,thread,worktree FROM runs
+                    ORDER BY datetime(started) DESC, rowid DESC"""
+                )
+            ]
+
+    def trees(self):
+        """Live files of every covered worktree that still exists."""
+        with self.connect() as db:
+            names = {r[0] for r in db.execute(
+                "SELECT worktree FROM runs UNION SELECT worktree FROM records"
+            )}  # fmt: skip
+        roots = {n: self.root_of(n) for n in sorted(names | {"main", self.worktree})}
+        return {name: snapshot(root) for name, root in roots.items() if root}
+
+    def evidence(self, trees):
+        """Compare each run with its baseline. Unavailable runs have None for current."""
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT runs.*, (SELECT json_extract(body,'$.snapshot') FROM records
+                WHERE run=runs.id AND json_extract(body,'$.type')='finish'
+                ORDER BY seq LIMIT 1) AS final,
+                (SELECT time FROM records WHERE run=runs.id
+                AND json_extract(body,'$.type')='finish' ORDER BY seq LIMIT 1) AS finished
+                FROM runs"""
+            ).fetchall()
+        result = {}
+        for row in rows:
+            before = json.loads(row["baseline"])
+            after = json.loads(row["final"]) if row["final"] else trees.get(row["worktree"])
+            files, items = [], []
+            if after is not None:
+                files, items = changes(before, after, json.loads(row["scope"]))
+            result[row["id"]] = dict(
+                baseline=before, current=after, files=files, items=items,
+                finished=row["finished"], skills=json.loads(row["skills"]),
+            )  # fmt: skip
+        return result
+
+    def save_visit(self, through_seq, trees, at=None):
+        """Remember what the user has seen. An older page cannot move this back."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            newest = db.execute("SELECT coalesce(max(seq),0) FROM records").fetchone()[0]
+            if type(through_seq) is not int or not 0 <= through_seq <= newest:
+                raise ValueError("Unknown sequence number")
+            last = db.execute("SELECT max(through_seq) FROM visits").fetchone()[0]
+            if last is None or through_seq >= last:
+                db.execute(
+                    "INSERT INTO visits(at,through_seq,trees) VALUES(?,?,?)",
+                    (at or now(), through_seq, encode(trees)),
+                )
+        return self.last_visit()
+
+    def last_visit(self):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM visits ORDER BY id DESC LIMIT 1").fetchone()
+        return row and dict(
+            at=row["at"], through_seq=row["through_seq"], trees=json.loads(row["trees"])
+        )
 
     def report(self, run, kind, agent, summary, file=None, tokens=None, key=None):
         if key is not None and (not key or "/" in key):
@@ -113,54 +379,49 @@ class Board:
             key,
         )
 
-    def finish(self, run):
-        self.append(
-            run,
-            dict(v=1, type="finish", source="observed", snapshot=snapshot(self.root)),
-        )
+    def finish(self, run, key=None, at=None):
+        root = self.root_of(self.run_row(run)["worktree"])
+        if not root:
+            raise ValueError("The worktree of this run no longer exists")
+        body = dict(v=1, type="finish", source="observed", snapshot=snapshot(root))
+        self.append(run, body, key, at)
 
-    def review(self, run, item, state, note):
+    def review(self, run, item, state, note, version=None):
         if state not in STATES or not isinstance(note, str):
             raise ValueError("Invalid review")
         if item not in {i["id"] for i in self.read(run)["items"]}:
             raise ValueError("Unknown review item")
-        self.append(
-            run,
-            dict(
-                v=1,
-                type="review",
-                source="review",
-                item=item,
-                state=state,
-                summary=note,
-            ),
+        body = dict(
+            v=1, type="review", source="review", item=item, state=state, summary=note
         )
+        if version is not None:
+            body["version"] = version
+        self.append(run, body)
 
     def read(self, key=None):
+        runs = self.runs()
+        if not runs:
+            raise ValueError("Start a run first")
+        if not key:
+            here = [r for r in runs if r["worktree"] == self.worktree]
+            key = (here or runs)[0]["id"]
+        row = self.run_row(key)
         with self.connect() as db:
-            db.execute("BEGIN")
-            runs = [
-                dict(r)
-                for r in db.execute(
-                    "SELECT id,task,started FROM runs ORDER BY rowid DESC"
-                )
-            ]
-            if not runs:
-                raise ValueError("Start a run first")
-            key = key or runs[0]["id"]
-            row = db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
-            if not row:
-                raise ValueError("Unknown run")
             events = [
-                dict(json.loads(r["body"]), id=r["id"], time=r["time"])
+                dict(run_view(json.loads(r["body"])), id=r["id"], time=r["time"])
                 for r in db.execute(
-                    "SELECT * FROM events WHERE run=? ORDER BY rowid", (key,)
+                    "SELECT * FROM records WHERE run=? ORDER BY seq", (key,)
                 )
             ]
         end = next((e for e in events if e["type"] == "finish"), None)
-        current = end.pop("snapshot") if end else snapshot(self.root)
+        root = self.root_of(row["worktree"])
         scope, skills = json.loads(row["scope"]), json.loads(row["skills"])
-        files, items = changes(json.loads(row["baseline"]), current, scope)
+        files, items, unavailable = [], [], None
+        if end or root:
+            current = end.pop("snapshot") if end else snapshot(root)
+            files, items = changes(json.loads(row["baseline"]), current, scope)
+        else:
+            unavailable = "The worktree of this run was removed. Its changes are unknown."
         used = {e["summary"] for e in events if e["type"] == "skill"}
         for skill in skills:
             if skill not in used:
@@ -175,13 +436,13 @@ class Board:
         for e in events:
             if e["type"] in ("assessment", "decision"):
                 items.append(e.copy())
-            if e["type"] == "review":
+            if e["type"] == "review" and e.get("item"):
                 reviews[e["item"]] = e
         for item in items:
             item["review"] = reviews.get(item["id"], {"state": "pending"})
         usage = [e["tokens"] for e in events if e["type"] == "usage"]
         return dict(
-            project=self.root.name,
+            project=self.main_root.name,
             runs=runs,
             run=key,
             scope=scope,
@@ -192,4 +453,6 @@ class Board:
             items=items,
             tokens=sum(usage) if usage else None,
             states=STATES,
+            worktree=row["worktree"],
+            unavailable=unavailable,
         )

@@ -20,7 +20,8 @@ MAX_TEXT = 256 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
 
 
-def snapshot(root):
+def snapshot(root, only=None):
+    """Read Git-visible files, or just the named ones."""
     paths = subprocess.check_output(
         [
             "git",
@@ -38,6 +39,8 @@ def snapshot(root):
     remaining = MAX_TOTAL
     for name in sorted(set(filter(None, paths))):
         rel = os.fsdecode(name)
+        if only is not None and rel not in only:
+            continue
         path = root / rel
         if not path.parent.resolve().is_relative_to(root):
             continue
