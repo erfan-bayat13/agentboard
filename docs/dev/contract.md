@@ -285,6 +285,34 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 
 **Findings.** Items of kind `finding` come from fixed rules in `analysis.py`, without a language model. They have `rule`, `label`, `line` and `about_tests`, and never `needs_you`. Rules read Python structure, dependency manifests of several languages and comments that silence a checker. Only what a change added counts, not older code. `assert True` cannot fail, so it does not count as an assertion. A file that does not parse gives no finding. A finding is a reason to look, not a verdict.
 
+**Project rules.** The user can write `.agentboard.toml` in the repository root. It is optional. Git must be able to see it, tracked or not. It holds two kinds of rule:
+
+```toml
+[[rules]]
+text = "Read the CUDA guide before editing a kernel"
+when = "src/**/*.cu"
+skill = "cuda-review"    # must be loaded before a matching file is edited
+
+[[rules]]
+text = "Change or run the tests with every code change"
+when = "src/**"
+tests = "tests/**"       # a run that changes `when` must change this too, or measure a test
+```
+
+Patterns cover the whole path from the repository root and are case sensitive. `*` and `?` stay inside one name. `**` stands for any number of folders, also none, so `src/**` is everything below `src`. Nothing else is special. At most 50 rules.
+
+`rules.rules[]` holds `text`, `when`, `skill`, `tests` (one of the two is `null`) and `runs`, newest first. A run is listed only if it changed a file matching `when`, or if its changes are unknown. Each entry has `run`, `result`, `detail`, `basis`, `files`, `ref` (an item, a run, or the page `skills` or `tests`) and `sources`. No model is used.
+
+| `result` | Skill rule | Tests rule |
+| --- | --- | --- |
+| `followed` | Loaded before the first edit of every matching file. Seen by the hook, or inferred from a report | A matching file was added or modified, or a test command was measured on the final files of the run |
+| `mismatch` | Loaded only after a matching file was edited | The only matching change deleted a file, or the measured command ran no test |
+| `unknown` | Anything else: no hook data, no report, or no known order | Anything else: nothing measured, only claimed, or measured before the last change |
+
+A missing report is never a mismatch (AB-004). If a hook saw several sessions or agents edit a file, each is judged on its own. Which test files a measured command ran is not recorded, and `detail` says so. Loading a skill does not prove that it was followed.
+
+Each mismatch is also an item of kind `finding` with `rule` `project-rule`, one per rule and run, and never `needs_you`. The rules are read from the worktree serving the page, as they are now, also for older runs. `problem` is one sentence if the file is invalid, and then no rule is used. `changed_by` lists the runs during which the file changed, because an agent could weaken a rule. Who changed it is not known.
+
 **Without a run,** changes are compared with the last commit and `since_commit` is `true`. `code.files` lists every changed file once, against the last run that changed it.
 
 **Proof.** `proof[]` has one entry per run, newest first, or one entry without a run for work since the last commit. Its `steps` are `asked`, `chose`, `changed`, `tested` and `you`. The request is `given`. Its `detail` holds the cited requirement versions. Each later step has a `state`:
@@ -376,6 +404,7 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
  ],
  "next_requirement":"REQ-02",
+ "rules":{"file":".agentboard.toml","worktree":"main","problem":null,"changed_by":[],"rules":[]},
  "proof":[
   {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null},"answers":[]},"steps":[
    {"key":"asked","state":"given","summary":"Write the FFT kernel","detail":null,"basis":"reported","ref":"run:0f1e2d3c4b5a","sources":[]},

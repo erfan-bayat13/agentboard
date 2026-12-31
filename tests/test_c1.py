@@ -445,6 +445,7 @@ class ShowcaseTest(unittest.TestCase):
             page = project(demo.showcase(Path(folder) / "demo"))
         self.assertEqual({item["rule"] for item in page["items"] if item["kind"] == "finding"}, {
             "dependency", "swallowed-error", "assertions-removed", "no-assertion", "test-removed", "similar-tests",
+            "project-rule",
         })  # fmt: skip
         self.assertEqual(len(page["tests"]["measured"]), 3)
         self.assertEqual([use["skill"] for use in page["skill_log"]], ["data-validation", "cuda-kernels"])

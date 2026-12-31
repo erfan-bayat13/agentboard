@@ -1,5 +1,5 @@
 // The decision ledger: what agents chose, why, and whether it fits what you agreed.
-import {against, citation, escape, text, when} from '/shared.js';
+import {against, basis, citation, escape, text, when} from '/shared.js';
 
 const id = ref => ref.slice(ref.indexOf(':') + 1);
 const verdicts = {conflict: ['stop', 'Conflicts with'], unclear: ['wait', 'May not match'], consistent: ['fine', 'Matches']};
@@ -25,6 +25,32 @@ function requirement({id: name, accepted, history, proposals}, project) {
       <small>from ${proposal.basis === 'human' ? 'you' : escape(proposal.agent || 'an unknown agent')}, ${when(proposal.at)}</small> ${open('Decide')}</p>`).join('')}
     ${earlier.length ? `<details data-earlier="${escape(name)}"><summary>${earlier.length} earlier ${earlier.length === 1 ? 'version' : 'versions'}</summary>
       <ul>${earlier.map(old => `<li>“${escape(old.text)}” <small>Version ${old.version}, accepted ${at(old)}</small></li>`).join('')}</ul></details>` : ''}</li>`;
+}
+
+// Rules the user wrote in the repository. A result names its evidence, and an unknown one accuses nobody.
+const results = {followed: 'Followed', mismatch: '<em>Possible mismatch</em>', unknown: 'Not enough evidence'};
+function outcome({run, result, detail, basis: known, ref}, project) {
+  const link = {skills: 'Skills', tests: 'Tests'}[ref], task = project.runs.find(other => other.id === run)?.task ?? run;
+  return `<p>${results[result] ?? results.unknown} <span>in</span> <button class="link" data-open="${escape('run:' + run)}">${escape(task)}</button>
+    <small>${escape(detail)}${known === 'unknown' ? '' : ` (${escape(basis(known))})`}. ${link ? `<a href="/#${ref}">See ${link}</a>` : ref.startsWith('item:') ? `<button class="link" data-open="${escape(ref)}">See the evidence</button>` : ''}</small></p>`;
+}
+
+function rule({text: words, when: place, skill, tests, runs}, index, project) {
+  const recent = runs.slice(0, 3), older = runs.slice(3), odd = older.filter(run => run.result === 'mismatch').length;
+  return `<li><b>${escape(words)}</b> <small><code>${escape(place)}</code> ${skill ? `needs the skill ${escape(skill)} first` : `needs a change in <code>${escape(tests)}</code> or a measured test`}</small>
+    <div>${recent.map(run => outcome(run, project)).join('') || '<p class="fine">No run has changed a matching file.</p>'}</div>
+    ${older.length ? `<details data-earlier="rule-${index}"><summary>${older.length} earlier ${older.length === 1 ? 'run' : 'runs'}${odd ? `, ${odd} with a possible mismatch` : ''}</summary>${older.map(run => outcome(run, project)).join('')}</details>` : ''}</li>`;
+}
+
+function projectRules(project) {
+  const {file, worktree, problem, changed_by: changed, rules} = project.rules;
+  if (!rules.length && !problem && !changed.length) return '';
+  const tasks = changed.map(run => `<button class="link" data-open="${escape('run:' + run)}">${escape(project.runs.find(other => other.id === run)?.task ?? run)}</button>`);
+  return `<section class="agreed"><h3>Your project rules</h3>
+    ${problem ? `<p class="warn">${escape(problem)}.</p>` : ''}
+    ${tasks.length ? `<p class="warn">${escape(file)} changed during ${tasks.slice(0, 3).join(', ')}${tasks.length > 3 ? ` and ${tasks.length - 3} more` : ''}. Who changed it is not known, so check that no rule was weakened.</p>` : ''}
+    ${rules.length ? `<ul>${rules.map((entry, index) => rule(entry, index, project)).join('')}</ul>
+    <p class="fine">From ${escape(file)}${worktree === 'main' ? '' : ` in ${escape(worktree)}`} as it is now, compared with every run that changed a matching file. A missing report is never counted as a mismatch.</p>` : ''}</section>`;
 }
 
 // The number is the next free one. If another page took it, the server refuses and the text stays here.
@@ -64,6 +90,7 @@ export function render(root, project, actions) {
       <div class="pick" role="group" aria-label="Show">${[['all', `All ${all.length}`], ['open', `To review ${all.filter(waits).length}`]].map(([name, label]) => `<button data-filter="${name}" aria-pressed="${filter === name}">${label}</button>`).join('')}</div></div>
     <section class="agreed"><h3>What you agreed</h3>${requirements.length ? `<ul>${requirements.map(entry => requirement(entry, project)).join('')}</ul>`
       : '<p class="fine">Write down what must stay true, such as “Keep SGD”, so each decision can be compared with it.</p>'}${addition(project.next_requirement)}</section>
+    ${projectRules(project)}
     ${listed.length ? `<ol class="ledger">${listed.map(item => entry(item, project)).join('')}</ol>` : `<p class="fine">${all.length ? 'You have reviewed every decision.' : 'No agent has reported a decision yet. Run <code>agentboard setup</code> to connect your agent.'}</p>`}</div>`;
   root.onclick = event => {
     const control = event.target.closest('[data-open], [data-filter], [data-add]');

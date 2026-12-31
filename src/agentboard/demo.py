@@ -174,6 +174,21 @@ def validate(folder, workers=8):
         shards = pool.map(read_shard, paths)
         return sum(not valid(record) for shard in shards for record in shard)
 """
+RULES = """[[rules]]
+text = "Read the kernel guide before editing a kernel"
+when = "kernels/**/*.cu"
+skill = "cuda-kernels"
+
+[[rules]]
+text = "Change or run the tests with every code change"
+when = "*.py"
+tests = "tests/**"
+
+[[rules]]
+text = "Read the testing guide before editing tests"
+when = "tests/**"
+skill = "python-testing"
+"""
 SHARD_TESTS = """import json
 
 from shards import read_shard, valid, validate
@@ -268,6 +283,7 @@ def showcase(path):
             **fields,
         )  # fmt: skip
 
+    put(".agentboard.toml", RULES)
     put("shards.py", LOADER)
     put("tests/test_shards.py", SHARD_TESTS)
     put("pyproject.toml", '[project]\nname = "training-lab"\ndependencies = ["torch"]\n')

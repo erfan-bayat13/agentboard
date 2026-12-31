@@ -117,6 +117,34 @@ class Overview(unittest.TestCase):
         project.update(requirements=[], items=[])
         self.assertIn("Write down what must stay true", words(draw(project)))
 
+    def test_checks_name_their_basis(self):
+        project = example()
+        step = project["proof"][0]["steps"][4]
+        step.update(state="proven", summary="Accepted", basis="human")
+        text = words(draw(project))
+        for part in ("How far each task is checked", "does not mean that the code is right", "Accepted No decision to review Decided by you"):
+            self.assertIn(part, text)
+        self.assertIn("+40 −0 Measured", text)
+        self.assertNotRegex(text.lower(), r"\bpro(ven|of)\b")
+
+    def test_project_rules(self):
+        project = example()
+        self.assertNotIn("Your project rules", words(draw(project)))
+        run = dict(run="a1b2c3d4e5f6", detail="<i>x</i>", basis="observed", files=["a"], sources=[])
+        project["rules"].update(changed_by=["0f1e2d3c4b5a"], rules=[dict(
+            text="<i>Guide</i>", when="src/**", skill="cuda", tests=None, runs=[
+                dict(run, result="mismatch", ref="item:finding/1"), dict(run, result="followed", ref="skills"),
+                dict(run, result="unknown", basis="unknown", ref="run:a1b2c3d4e5f6"), dict(run, result="mismatch", ref="skills")])])
+        html = draw(project)
+        text = words(html)
+        for part in ("Possible mismatch in Fix training", "Followed in", "Not enough evidence in", "1 earlier run, 1 with a possible mismatch",
+                     ".agentboard.toml changed during Write the FFT kernel", "<i>x</i> (observed)."):  # fmt: skip
+            self.assertIn(part, text)
+        self.assertIn('data-open="item:finding/1"', html)
+        self.assertNotIn("<i>Guide", html)
+        project["rules"].update(problem="It is <b>broken</b>", rules=[], changed_by=[])
+        self.assertIn("It is &lt;b&gt;broken&lt;/b&gt;.", draw(project))
+
     def test_code_joins_the_report_about_it(self):
         project = example()
         report = next(item for item in project["items"] if item["id"] == "e17")
