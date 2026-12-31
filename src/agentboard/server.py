@@ -34,6 +34,7 @@ MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 MIME[".woff2"] = "font/woff2"
 MAX_BODY = 16384
 KEPT_TREES = 32
+MAX_REQUIREMENT = 1600  # characters
 
 
 def text_field(data, name, default=None):
@@ -147,6 +148,16 @@ class Api:
                 body[name] = text_field(data, name)
             if not body["text"].strip():
                 raise ValueError("Write the requirement first")
+            if len(body["text"]) > MAX_REQUIREMENT:
+                raise ValueError(
+                    f"Use at most {MAX_REQUIREMENT:,} characters. This has {len(body['text']):,}"
+                )
+            if data.get("new") and any(
+                r["body"]["type"] == "requirement_proposal"
+                and r["body"]["requirement"] == body["requirement"]
+                for r in records
+            ):
+                raise Conflict(f"{body['requirement']} is already used")
             accepted = {
                 r["id"]: r["accepted"]["version"]
                 for r in intent.requirements(records)

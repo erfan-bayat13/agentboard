@@ -5,6 +5,7 @@ or the user decided counts as proven. An agent's word alone is weak. No model is
 """
 
 from .history import code_digest, moment, review_status, shown_at
+from .intent import cite
 
 SETTLED = ("accepted", "dismissed")
 ORDER = ("broken", "weak", "missing", "proven")
@@ -37,15 +38,28 @@ def owner_of(record, runs):
 
 
 def asked(run, requirements, cited):
-    names = {ref.split(":", 1)[1].split("@")[0] for item in cited for ref in item["requirements"]}
-    agreed = [r["accepted"]["text"] for r in requirements if r["id"] in names and r["accepted"]]
+    """The request, with the text of each requirement version that was cited."""
+    notes = []
+    for ref in dict.fromkeys(ref for item in cited for ref in item["requirements"]):
+        said, now, problem = cite(ref, requirements)
+        name = ref.removeprefix("requirement:")
+        notes.append(problem or f"You agreed: {said['text']} ({name})")
+        if said and now["version"] != said["version"]:
+            notes.append(f"Changed since: {now['text']} (@{now['version']})")
     if not run:
         return step("asked", "missing", "No task recorded", "Compared with the last commit")
-    return step("asked", "given", run["task"], agreed and "You agreed: " + "; ".join(agreed),
-                "reported", "run:" + run["id"])  # fmt: skip
+    return step("asked", "given", run["task"], ". ".join(notes), "reported", "run:" + run["id"])  # fmt: skip
 
 
-def judged(choice, checks, agreed):
+def against(check, requirements):
+    """What a report was compared with. Only accepted versions count as agreed."""
+    if not check["requirements"]:
+        return "the request"
+    clear = all(cite(ref, requirements)[0] for ref in check["requirements"])
+    return "what you agreed" if clear else "an unclear requirement"
+
+
+def judged(choice, checks, requirements):
     """One decision with the assessment about it, as (state, detail, basis)."""
     check = checks[0] if checks else choice
     mine, verdict = standing(check), check.get("verdict")
@@ -60,19 +74,21 @@ def judged(choice, checks, agreed):
     moved = check["requirement_current"] is False or any(f["evidence"] == "changed" for f in check["files"])
     if verdict and moved:
         return "weak", "Judged before the latest change", "reported"
+    basis = against(check, requirements)
     if verdict == "conflict":
-        return "broken", "Conflicts with what you agreed", "reported"
+        return "broken", f"Conflicts with {basis}", "reported"
     if verdict == "unclear":
-        return "weak", "May not match what you agreed", "reported"
+        return "weak", f"May not match {basis}", "reported"
     if verdict == "consistent":
-        return "weak", "Matches what you agreed, says the reviewer", "reported"
+        return "weak", f"Matches {basis}, says the reviewer", "reported"
+    agreed = any(entry["accepted"] for entry in requirements)
     return "weak", "Not compared with what you agreed" if agreed else "Only the agent's word", "reported"
 
 
-def chose(choices, agreed):
+def chose(choices, requirements):
     if not choices:
         return step("chose", "missing", "No decision reported")
-    found = [(*judged(choice, checks, agreed), choice, checks) for choice, checks in choices]
+    found = [(*judged(choice, checks, requirements), choice, checks) for choice, checks in choices]
     state, detail, basis, choice, checks = min(found, key=lambda entry: ORDER.index(entry[0]))
     if len(found) > 1:
         detail += f". {count(len(found) - 1, 'more decision')}"
@@ -196,7 +212,6 @@ def tasks(records, runs, evidence, commit, items, requirements):
                 choices[name][1].append(item)
             if not hits:
                 orphans.append((item, []))
-    agreed = any(entry["accepted"] for entry in requirements)
 
     def belongs(item, run):
         return (item["run"]["value"] or (owners.get(item["id"]) if item["id"] in by_event else None)) == run
@@ -212,7 +227,7 @@ def tasks(records, runs, evidence, commit, items, requirements):
         whole = acceptance(run, proof, mine or scope, records)
         steps = [
             asked(run, requirements, [i for choice, checks in mine for i in (choice, *checks)]),
-            chose(mine, agreed),
+            chose(mine, requirements),
             changed(proof, scope, [i for i in open_ if not i["about_tests"]]),
             tested(tests, proof, [i for i in open_ if i["about_tests"]]),
             reviewed(mine, scope, whole),

@@ -1,5 +1,5 @@
 // Decision, code, thread and requirement pages.
-import {basis, escape, text, when} from '/shared.js';
+import {basis, citation, escape, text, when} from '/shared.js';
 
 const oneWorktree = project => new Set([...project.runs, ...project.targets].map(entry => entry.worktree)).size < 2;
 const split = ref => { const cut = ref.indexOf(':'); return [ref.slice(0, cut), ref.slice(cut + 1)]; };
@@ -181,12 +181,10 @@ const itemRow = (item, project) => `${link('item:' + item.id, item.summary)}
   <small>${[kinds[item.kind] ?? words(item.kind), basis(item.basis)].join(' · ')}</small> ${standing(item.review)}`;
 
 function cited(ref, project) {
-  const [id, version] = split(ref)[1].split('@'), entry = project.requirements.find(entry => entry.id === id);
-  const was = entry?.history.find(entry => entry.version === Number(version)), now = entry?.accepted;
-  if (!was) return `<p>${entry ? link('requirement:' + id, id) : escape(id)}${version ? ' version ' + escape(version) : ''}</p>
-    ${note('This accepted version is unknown on this board.')}`;
+  const {id, known, said: was, now, problem} = citation(ref, project);
+  if (problem) return `<p>${known ? link('requirement:' + id, id) : escape(id)}</p>${note(escape(problem) + '.')}`;
   const accepted = project.events[origin(was.sources.at(-1))];
-  return `<blockquote>${escape(was.text)}</blockquote><p>${link('requirement:' + id, `${id} version ${version}`)},
+  return `<blockquote>${escape(was.text)}</blockquote><p>${link('requirement:' + id, `${id} version ${was.version}`)},
     accepted ${when(accepted?.at)} ${how('human')}</p>${now.version === was.version ? note('Still the accepted version.')
       : `<p>${mark('Superseded', 'amber')} Version ${now.version} is now accepted:</p><blockquote>${escape(now.text)}</blockquote>`}`;
 }
@@ -294,7 +292,9 @@ function requirementPage(name, {project}) {
   const id = name.split('@')[0], entry = project.requirements.find(entry => entry.id === id);
   if (!entry) return;
   const {accepted, history, proposals} = entry;
-  const citing = project.items.filter(item => item.requirements.some(ref => split(ref)[1].split('@')[0] === id));
+  const citing = project.items.filter(item => item.requirements.some(ref => citation(ref, project).id === id));
+  const cites = item => item.requirements.map(ref => citation(ref, project)).filter(found => found.id === id)
+    .map(({problem, changed, said}) => problem ? ` ${escape(problem)}.` : changed ? ` Cites version ${said.version}, superseded.` : '').join('');
   const before = version => version == null ? 'before any version was accepted' : `for version ${version}`;
   return `<h2>${escape(id)}</h2>
     ${accepted ? `<blockquote>${escape(accepted.text)}</blockquote>
@@ -311,11 +311,10 @@ function requirementPage(name, {project}) {
     <form class="review" data-propose="${escape(id)}"><h3>Propose a change</h3>
       <label>Kind <select name="kind">${['constraint', 'preference', 'acceptance'].map(kind =>
         `<option ${kind === entry.kind ? 'selected' : ''}>${kind}</option>`).join('')}</select></label>
-      <label class="note">New wording <textarea name="text" maxlength="1600" required></textarea></label>
+      <label class="note">New wording <textarea name="text" required></textarea></label>
       <button>Save proposal</button>
       <p class="quiet">The accepted text stays until you accept the proposal. Nothing is sent to an agent.</p></form>
-    ${citing.length ? `<h2>Reports that cite this requirement</h2>${list(citing.map(item => itemRow(item, project)
-      + (item.requirement_current === false ? ' Cites a superseded version.' : '')))}` : ''}`;
+    ${citing.length ? `<h2>Reports that cite this requirement</h2>${list(citing.map(item => itemRow(item, project) + cites(item)))}` : ''}`;
 }
 
 const pages = {

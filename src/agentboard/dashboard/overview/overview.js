@@ -1,5 +1,5 @@
 // The overview: one sentence, the board over time, then the decisions that wait for the user.
-import {basis, escape, text, when} from '/shared.js';
+import {against, basis, citation, escape, text, when} from '/shared.js';
 import {connect, duration, timeline} from '/overview/timeline.js';
 
 const words = value => value ? String(value).replaceAll('_', ' ') : 'unknown';
@@ -46,7 +46,7 @@ function heldUp(id, project) {
 
 // Decisions
 
-const verdicts = {conflict: 'Conflicts with what you agreed', unclear: 'May not match what you agreed', consistent: 'Matches what you agreed'};
+const verdicts = {conflict: 'Conflicts with', unclear: 'May not match', consistent: 'Matches'};
 const kinds = {question: 'An agent is waiting for your answer', waiting: 'An agent is waiting for you', scope: 'Changed outside the agreed scope', code: 'Your critical code changed', proposal: 'A requirement is waiting for your approval', decision: 'An agent decision changed after your review'};
 const gone = {missing: 'is no longer there', unavailable: 'cannot be read'};
 
@@ -85,8 +85,7 @@ function figure(entry, {project, slot, actions}) {
 function quote(entry, project) {
   if (entry.kind === 'proposal') return `${entry.accepted ? `<div><span>You accepted</span><q>${escape(entry.accepted.text)}</q></div>` : ''}<div><span>Proposed</span><q>${escape(entry.proposal.text)}</q></div>`;
   return (entry.item?.requirements ?? []).map(ref => {
-    const [id, version] = split(ref)[1].split('@');
-    const said = project.requirements.find(other => other.id === id)?.history.find(other => String(other.version) === version);
+    const {id, said} = citation(ref, project);
     return said ? `<div><span>You agreed on (${escape(id)})</span><q>${escape(said.text)}</q></div>` : '';
   }).join('');
 }
@@ -99,11 +98,12 @@ function card(entry, context) {
   const notes = [
     item && targets.length ? `This also changed <b>${escape(place(targets[0]))}</b>${several}, which you marked as critical.` : several && `Changed${several}.`,
     failed && failed.outcome.value === 'failed' && `Last test: ${escape(failed.summary)}`,
+    ...(item?.requirements ?? []).map(ref => citation(ref, project).problem).filter(Boolean).map(problem => escape(problem) + '.'),
     item?.requirement_current === false && 'This cites an earlier version of the requirement.',
     entry.proposal?.outdated && 'Outdated. You can only reject it.', answered((item ?? targets[0])?.review ?? {})].filter(Boolean);
   const quoted = quote(entry, project), action = {question: 'Answer', proposal: 'Decide', waiting: 'Open thread'}[entry.kind] ?? 'Review';
   return `<article class="decision ${quoted && entry.kind !== 'proposal' ? 'versus' : ''}"><span class="number" aria-hidden="true">${entry.number}</span>
-    <p class="kind">${verdicts[item?.verdict] ?? kinds[entry.kind] ?? 'Needs a look'}</p><h3>${escape(title)}</h3>
+    <p class="kind">${verdicts[item?.verdict] ? `${verdicts[item.verdict]} ${against(item, project)}` : kinds[entry.kind] ?? 'Needs a look'}</p><h3>${escape(title)}</h3>
     <div class="figure">${quoted ? `<div class="quotes">${quoted}</div>` : ''}${figure(entry, context)}</div>
     ${notes.map(note => `<p>${note}</p>`).join('')}
     <footer><button class="primary" data-open="${escape(entry.ref)}">${action}</button>

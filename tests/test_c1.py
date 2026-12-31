@@ -284,6 +284,80 @@ class ProofTest(Repository):
         with self.assertRaises(Conflict):
             accept(dict(item=whole["item"], version=whole["version"], state="accepted"))
 
+    def propose(self, text, base=None, name="REQ-01"):
+        return self.board.record(dict(v=2, type="requirement_proposal", source="reported", agent="bot",
+                                      requirement=name, kind="constraint", text=text, base_version=base))
+
+    def agree(self, *args, **fields):
+        proposal = self.propose(*args, **fields)
+        self.board.record(dict(v=2, type="requirement_decision", source="human", proposal=proposal, state="accepted"))
+
+    def cites(self, *refs, run=None, **fields):
+        """The proof line of a run that reports one decision citing `refs`."""
+        body = dict(dict(type="decision", summary="Pick"), **fields)
+        self.board.record(dict(body, v=2, source="reported", agent="bot", run=run or self.run_id,
+                               requirements=list(refs)))
+        return self.details()[run or self.run_id]
+
+    def details(self):
+        return {task["run"]: [step["detail"] for step in task["steps"][:2]] for task in project(self.board)["proof"]}
+
+    def test_the_cited_version_survives_an_amendment(self):
+        self.agree("Keep SGD")
+        old = "You agreed: Keep SGD (REQ-01@1)"
+        self.assertEqual(self.cites("requirement:REQ-01@1")[0], old)
+        self.propose("AdamW allowed", 1)
+        self.assertEqual(self.details()[self.run_id][0], old)  # a proposal changes nothing
+        self.agree("AdamW allowed", 1)
+        changed = old + ". Changed since: AdamW allowed (@2)"
+        self.assertEqual(self.details()[self.run_id][0], changed)
+        later = self.board.start("Use AdamW", ["a.py"], [], None)
+        self.assertEqual(self.cites("requirement:REQ-01@2", run=later)[0], "You agreed: AdamW allowed (REQ-01@2)")
+        self.assertEqual(self.details()[self.run_id][0], changed)
+
+    def test_several_citations_keep_their_own_text(self):
+        self.agree("Keep SGD")
+        self.agree("Use float32", name="REQ-02")
+        self.agree("AdamW allowed", 1)
+        self.assertEqual(
+            self.cites("requirement:REQ-01@1", "requirement:REQ-02@1", "requirement:REQ-01@1")[0],
+            "You agreed: Keep SGD (REQ-01@1). Changed since: AdamW allowed (@2). You agreed: Use float32 (REQ-02@1)",
+        )
+
+    def test_an_unclear_citation_is_never_an_agreement(self):
+        self.agree("Keep SGD")
+        self.agree("AdamW allowed", 1)
+        self.propose("Any optimizer", 2)
+        self.propose("Use float32", name="REQ-02")
+        rejected = self.propose("Use float16", name="REQ-03")
+        self.board.record(dict(v=2, type="requirement_decision", source="human", proposal=rejected, state="rejected"))
+        nothing = "which is not an open or accepted requirement"
+        for ref, words in {
+            "requirement:REQ-01": "Cited REQ-01 without a version",
+            "requirement:REQ-01@": "Cited REQ-01 without a version",
+            "REQ-01": "Cited REQ-01 without a version",
+            "requirement:REQ-09@1": f"Cited REQ-09@1, {nothing}",
+            "requirement:REQ-03@1": f"Cited REQ-03@1, {nothing}",
+            "requirement:REQ-01@9": "Cited REQ-01@9, a version that was never accepted",
+            "requirement:REQ-01@3": "Cited REQ-01@3, a version that was never accepted",  # only proposed
+            "requirement:REQ-01@0": "Cited REQ-01@0, a version that was never accepted",
+            "requirement:REQ-01@x": "Cited REQ-01@x, a version that was never accepted",
+            "requirement:REQ-02@1": "Cited REQ-02@1, but REQ-02 was never accepted",
+        }.items():
+            with self.subTest(ref):
+                run = self.board.start("Task", ["a.py"], [], None)
+                asked, chose = self.cites(ref, run=run, type="assessment", verdict="consistent")
+                self.assertEqual(asked, words)
+                self.assertEqual(chose, "Matches an unclear requirement, says the reviewer")
+
+    def test_a_verdict_names_what_it_was_compared_with(self):
+        self.agree("Keep SGD")
+        for refs, words in (([], "the request"), (["requirement:REQ-01@1"], "what you agreed"),
+                            (["requirement:REQ-01@1", "requirement:REQ-01"], "an unclear requirement")):  # fmt: skip
+            run = self.board.start("Task", ["a.py"], [], None)
+            chose = self.cites(*refs, run=run, type="assessment", verdict="conflict")[1]
+            self.assertEqual(chose, "Conflicts with " + words)
+
     def test_work_without_a_task_stops_at_the_request(self):
         with self.board.connect() as db:
             db.execute("DELETE FROM runs")

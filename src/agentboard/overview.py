@@ -90,6 +90,7 @@ def compose(board, view, now=None):
             for run in runs
         ],
         requirements=intent.requirements(records),
+        next_requirement=intent.next_requirement(records),
         proof=proofs(view),
         items=view.items,
         changes=briefing.changes(records, visit, trees, evidence, runs),

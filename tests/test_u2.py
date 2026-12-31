@@ -97,6 +97,26 @@ class Overview(unittest.TestCase):
         self.assertIn('data-blocked="bench-gpu"', html)
         self.assertIn("Implementation 8,160", text)
 
+    def test_what_you_agreed(self):
+        project = example()
+        [entry] = project["requirements"]
+        accepted = dict(entry["accepted"], version=2, text="<i>AdamW</i> allowed")
+        entry.update(accepted=accepted, history=[*entry["history"], accepted])
+        html = draw(project)
+        for part in ("1 earlier version", "Version 1, accepted", "Version 2, accepted", "Add a requirement",
+                     "REQ-01@1 “Keep SGD” Changed since: “<i>AdamW</i> allowed” (@2)"):  # fmt: skip
+            self.assertIn(part, words(html))
+        self.assertNotIn("<i>AdamW", html)
+        for item in project["items"]:
+            item["requirements"] = item["requirements"] and ["requirement:REQ-01"]
+        text = words(draw(project))
+        self.assertIn("Cited REQ-01 without a version.", text)
+        self.assertIn("Conflicts with an unclear requirement", text)
+        self.assertNotIn("Conflicts with what you agreed", text.split("How far each task")[0])
+        self.assertNotIn("You agreed on", text)
+        project.update(requirements=[], items=[])
+        self.assertIn("Write down what must stay true", words(draw(project)))
+
     def test_code_joins_the_report_about_it(self):
         project = example()
         report = next(item for item in project["items"] if item["id"] == "e17")
