@@ -1,0 +1,195 @@
+"""The board and the other pages, run in Node on the contract example and edge cases."""
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from html import unescape
+from pathlib import Path
+from urllib.parse import quote
+
+from agentboard.demo import showcase
+from agentboard.overview import project as build
+
+ROOT = Path(__file__).resolve().parent.parent
+DASHBOARD = ROOT / "src/agentboard/dashboard"
+NODE = shutil.which("node")
+UNKNOWN = {"value": None, "basis": "unknown", "sources": []}
+UNREVIEWED = {"state": "pending", "freshness": "none", "note": None}
+
+
+def example():
+    contract = (ROOT / "docs/dev/contract.md").read_text()
+    text = contract.split("### Project response")[1].split("```json")[1]
+    return json.loads(text.split("```")[0])
+
+
+def target(worktree, **fields):
+    return dict(
+        id="loop", worktree=worktree, path="train.py", status="ok", needs_you=True,
+        selector={"kind": "function", "name": "train"}, review=UNREVIEWED, basis="observed",
+        **fields,
+    )  # fmt: skip
+
+
+def module(name, links):
+    """A dashboard module as a data URL, with its imports replaced by theirs."""
+    source = (DASHBOARD / name).read_text()
+    for path, url in links.items():
+        source = source.replace(f"'{path}'", f'"{url}"')
+    return "data:text/javascript," + quote(source)
+
+
+SHARED = module("shared.js", {})
+TIMELINE = module("overview/timeline.js", {"/shared.js": SHARED})
+LINKS = {"/shared.js": SHARED, "/overview/timeline.js": TIMELINE}
+OVERVIEW = module("overview/overview.js", LINKS)
+CHARTS = module("pages/charts.js", LINKS)
+FINDINGS = module("pages/findings.js", LINKS)
+LINKS |= {
+    "/overview/overview.js": OVERVIEW, "/pages/charts.js": CHARTS, "/pages/findings.js": FINDINGS,
+}  # fmt: skip
+PAGES = ("decisions", "code", "tests", "skills", "usage")
+MODULES = [OVERVIEW, *(module(f"pages/{name}.js", LINKS) for name in PAGES)]
+
+
+def draw(project, run=None):
+    """The HTML of every page. `run` is the answer of actions.run and code, or None if they fail."""
+    script = f"""const pages = await Promise.all({json.dumps(MODULES)}.map(url => import(url)));
+const project = {json.dumps(project)}, run = {json.dumps(run)}, answer = async () => run ?? Promise.reject(Error('No answer'));
+let html = '';
+for (const {{render}} of pages) {{
+  const parts = {{}}, part = name => parts[name] ??= {{isConnected: true, innerHTML: '', clientWidth: 1200, querySelector: () => null}};
+  const root = {{innerHTML: '', querySelector: part, addEventListener() {{}}}};
+  await render(root, project, {{run: answer, code: answer}});
+  html += root.innerHTML + Object.values(parts).map(part => part.innerHTML).join('');
+}}
+console.log(JSON.stringify(html));"""
+    result = subprocess.run(
+        [NODE, "--input-type=module"], input=script, capture_output=True, text=True
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+def words(html):
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
+
+
+def decisions(html):
+    return re.findall(r'class="primary" data-open="(.*?)"', html)
+
+
+@unittest.skipUnless(NODE, "Node is not installed")
+class Overview(unittest.TestCase):
+    def test_contract_example(self):
+        html = draw(example())
+        text = words(html)
+        self.assertIn("Benchmarking is blocked. Two decisions need you.", text)
+        self.assertIn("11 updates", text)
+        self.assertEqual(decisions(html), ["thread:cuda-fft", "item:e17"])
+        # Both decisions are pinned to the moment they were reported.
+        self.assertEqual(html.count('class="mark pin '), 2)
+        self.assertIn("You agreed on (REQ-01) Keep SGD", text)
+        self.assertIn('data-blocked="bench-gpu"', html)
+        self.assertIn("Implementation 8,160", text)
+
+    def test_code_joins_the_report_about_it(self):
+        project = example()
+        report = next(item for item in project["items"] if item["id"] == "e17")
+        report["files"] = [dict(path="train.py", worktree="main", hash="h", evidence="unchanged")]
+        project["targets"] = [target("main")]
+        html = draw(project)
+        self.assertEqual(decisions(html), ["thread:cuda-fft", "item:e17"])
+        self.assertIn("This also changed train() in train.py , which you marked", words(html))
+        # Other worktrees are not covered by that report. Old reviews and proposals need the user too.
+        project["targets"].append(target("fft"))
+        project["requirements"][0]["proposals"] = [
+            dict(id="e30", kind="constraint", text="Allow AdamW", base_version=1, agent="lead",
+                 at="2026-12-31T08:30:00Z", outdated=False, basis="reported", sources=[])
+        ]  # fmt: skip
+        report["review"] = dict(UNREVIEWED, state="accepted", freshness="stale")
+        html = draw(project)
+        self.assertEqual(
+            decisions(html), ["thread:cuda-fft", "item:e17", "target:loop", "requirement:REQ-01"]
+        )
+        self.assertIn("Changed since you marked it “accepted”.", html)
+        self.assertIn("Changed in main and fft.", html)
+
+    def test_overdue_experiment_and_lost_worktree_without_a_coordinator(self):
+        project = example()
+        project["coordinator"] = None
+        project["experiments"][0].update(state="running", ended_at=None, result=None, overdue=True)
+        project["changes"]["files"] = [
+            dict(worktree="fft", path=None, status=None, basis="unknown")
+        ]
+        html = draw(project)
+        self.assertIn("overdue", html)
+        self.assertIn("0 files changed", html)
+        self.assertIn("Worktree fft could not be compared", html)
+
+    def test_solo_and_first_visit(self):
+        project = example()
+        for name in ("workstreams", "milestones", "threads", "experiments", "items", "requirements", "targets", "skills"):
+            project[name] = []
+        project.update(coordinator=None, visit=None, events={})
+        project["changes"] = dict(since=None, events=[], files=[])
+        project["tests"].update(reports=[], changed_files=[])
+        project["tokens"] = dict(total=UNKNOWN, by_agent=[], by_thread=[], by_phase=[])
+        project["usage"].update(by_model=[], reports=[])
+        project["skill_log"] = []
+        project["code"]["files"] = [dict(path="a.py", status="modified", added=1, removed=6, tags=[],
+                                         functions=None, worktree="main", run="r1")]  # fmt: skip
+        project["runs"] = [
+            dict(id="r1", task="Speed up", started="2026-12-31T08:00:00Z", finished=None, thread=None, worktree="main")
+        ]
+        file = dict(path="a.py", status="modified", added=1, removed=6, tags=[], functions=None)
+        text = words(draw(project, dict(files=[file], finished=None, unavailable=None)))
+        self.assertTrue(text.startswith("Speed up Nothing is blocked or waiting for you."), text)
+        self.assertIn("This is your first visit.", text)
+        self.assertIn("a.py +1 −6", text)
+        # Data nobody reported is unknown, never a zero.
+        for unknown in ("No agent has reported tokens.", "The cost is unknown.", "Not measured yet",
+                        "No skill use is known yet."):  # fmt: skip
+            self.assertIn(unknown, text)
+        for hidden in ("0 tokens", "$0", "milestone"):
+            self.assertNotIn(hidden, text)
+
+    def test_zero_tokens_are_not_unknown(self):
+        project = example()
+        project["tokens"] = dict(total=dict(UNKNOWN, value=0, basis="reported"), by_thread=[],
+                                 by_agent=[dict(key="bot", value=0)], by_phase=[dict(key=None, value=0)])  # fmt: skip
+        text = words(draw(project))
+        self.assertIn("0 tokens reported", text)
+        self.assertIn("bot 0", text)
+
+    def test_project_text_is_escaped(self):
+        def poison(value, key=None):
+            if isinstance(value, dict):
+                return {k: poison(v, k) for k, v in value.items()}
+            if isinstance(value, list):
+                named = key in ("failures", "alternatives", "available_skills", "ready", "late")
+                return [poison(v, "text" if named else None) for v in value]
+            text = ("title", "summary", "reason", "question", "next_action", "result", "agent",
+                    "path", "text", "status", "name", "task", "worktree", "skill", "model",
+                    "command", "label")  # fmt: skip
+            return value + "<img src=x>\"'" if key in text and value else value
+
+        project = example()
+        project["targets"] = [target("main"), target("fft")]
+        project["threads"][1]["next_action"] = "Next"
+        project = poison(project)
+        file = poison(dict(path="a", status="b", added=1, removed=0, tags=[], functions=["<img>"]))
+        solo = dict(project, workstreams=[], milestones=[], threads=[], visit=None)
+        with tempfile.TemporaryDirectory() as folder:
+            full = poison(json.loads(json.dumps(build(showcase(Path(folder) / "demo")))))
+        for html in (draw(project), draw(full), draw(solo, dict(files=[file], finished=None, unavailable=None, diff="a\nb\n+<img>"))):
+            self.assertNotIn("<img", html)
+            self.assertIn("&lt;img src=x&gt;&quot;&#39;", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

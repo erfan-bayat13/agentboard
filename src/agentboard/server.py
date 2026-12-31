@@ -1,0 +1,313 @@
+"""Loopback HTTP interface for the dashboard."""
+
+import json
+import secrets
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from . import intent, overview, watchlist
+from .board import encode
+from .history import Conflict, hashes
+from .repository import snapshot
+
+HERE = Path(__file__).resolve().parent / "dashboard"
+ASSETS = {
+    "/": "index.html",
+    "/run": "run.html",
+    **{
+        "/" + name: name
+        for name in (
+            "board.css", "board.js", "shared.js", "run.js",
+            "overview/overview.css", "overview/overview.js", "overview/timeline.js",
+            "fonts/archivo.woff2",
+            "review/review.css", "review/review.js",
+            "pages/pages.css", "pages/charts.js", "pages/findings.js",
+            "pages/decisions.js", "pages/code.js", "pages/tests.js", "pages/usage.js", "pages/skills.js",
+        )
+    },
+}  # fmt: skip
+MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+MIME[".woff2"] = "font/woff2"
+MAX_BODY = 16384
+KEPT_TREES = 32
+
+
+def text_field(data, name, default=None):
+    value = data.get(name, default)
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be text")
+    return value
+
+
+class Api:
+    """What the routes do. One lock keeps each check and its write together."""
+
+    def __init__(self, board):
+        self.board = board
+        self.lock = threading.Lock()
+        self.served = {}  # tree digest to path hashes, oldest first
+
+    def project(self):
+        view = overview.read(self.board)
+        response = overview.compose(self.board, view)
+        digest = response["as_of"]["tree"]
+        with self.lock:
+            self.served.pop(digest, None)
+            self.served[digest] = hashes(view.trees)
+            while len(self.served) > KEPT_TREES:
+                del self.served[next(iter(self.served))]
+        return response
+
+    def code(self, target, worktree):
+        trees = self.board.trees()
+        return watchlist.code(
+            self.board.records(), trees, self.board.evidence(trees), target, worktree
+        )
+
+    def diff(self, worktree, path):
+        """One file against the last commit, for work that no run covers."""
+        found = self.board.uncommitted(self.board.trees())
+        if not found or found["worktree"] != worktree:
+            raise ValueError("Only the worktree this page serves has such a diff")
+        file = next((f for f in found["files"] if f["path"] == path), None)
+        if not file:
+            raise ValueError("This file has no uncommitted change")
+        return file
+
+    def post(self, route, data):
+        with self.lock:
+            return self.ROUTES[route](self, data)
+
+    def visit(self, data):
+        trees = self.served.get(text_field(data, "tree"))
+        if trees is None:
+            raise Conflict("This page is too old to mark as seen")
+        self.board.save_visit(data.get("seq"), trees)
+        return {}
+
+    def review(self, data):
+        state, note = text_field(data, "state"), text_field(data, "note", "")
+        if "version" not in data and "target" not in data:  # the run page
+            run, item = text_field(data, "run"), text_field(data, "item")
+            self.board.review(run, item, state, note)
+            return {}
+        if ("item" in data) == ("target" in data):
+            raise ValueError("Review one item or one target")
+        body = dict(v=2, type="review", source="human", state=state, summary=note)
+        body["version"] = text_field(data, "version")
+        if "target" in data:
+            body["target"] = text_field(data, "target")
+            body["worktree"] = text_field(data, "worktree")
+            current = self.code(body["target"], body["worktree"])["version"]
+        else:
+            body["item"] = text_field(data, "item")
+            view = overview.read(self.board)
+            if body["item"].startswith("task/"):
+                return self.accept(body, view)
+            item = next((i for i in view.items if i["id"] == body["item"]), None)
+            if not item:
+                # Scope warnings and questions disappear when their evidence changes.
+                known = {r["id"] for r in view.records}
+                if body["item"] in known or body["item"].startswith(("scope/", "finding/")):
+                    raise Conflict("This item is no longer open")
+                raise ValueError("Unknown review item")
+            current = item["version"]
+            # Link the run only if its own page lists the item. An inferred run does not.
+            if item["run"]["basis"] in ("reported", "observed"):
+                body["run"] = item["run"]["value"]
+        if body["version"] != current:
+            raise Conflict("The evidence changed since this page was loaded")
+        return dict(id=self.board.record(body))
+
+    def accept(self, body, view):
+        """Accept a whole task, or take that back."""
+        found = overview.proofs(view)
+        task = next((t for t in found if "task/" + str(t["run"]) == body["item"]), None)
+        if not task or body["state"] not in ("accepted", "pending"):
+            raise ValueError("Unknown task or answer")
+        if not task["acceptance"]:
+            raise Conflict("Review the decisions and warnings of this task first")
+        if body["version"] != task["acceptance"]["version"]:
+            raise Conflict("The code changed since this page was loaded")
+        return dict(id=self.board.record(body))
+
+    def intent(self, data):
+        records = self.board.records()
+        if "proposal" in data:
+            proposal, state = text_field(data, "proposal"), text_field(data, "state")
+            intent.check_decision(records, proposal, state)
+            body = dict(type="requirement_decision", proposal=proposal, state=state)
+        else:
+            body = dict(type="requirement_proposal", base_version=data.get("base_version"))
+            for name in ("requirement", "kind", "text"):
+                body[name] = text_field(data, name)
+            if not body["text"].strip():
+                raise ValueError("Write the requirement first")
+            accepted = {
+                r["id"]: r["accepted"]["version"]
+                for r in intent.requirements(records)
+                if r["accepted"]
+            }
+            if body["base_version"] != accepted.get(body["requirement"]):
+                raise Conflict(f"{body['requirement']} changed since this page was loaded")
+        return dict(id=self.board.record(dict(body, v=2, source="human")))
+
+    def watch(self, data):
+        target, active = text_field(data, "target"), data.get("active", True)
+        if type(active) is not bool:
+            raise ValueError("active must be true or false")
+        if active:
+            path = text_field(data, "path")
+            root = self.board.root_of(self.board.worktree)
+            entry = snapshot(root, {path}).get(path) if root else None
+            if entry is None:
+                raise ValueError("Choose a file in this worktree that Git can see")
+            selector, version = checked_selector(entry, data.get("selector"), path)
+            body = dict(path=path, selector=selector, selected_version=version)
+        else:
+            record = watchlist.watched(self.board.records()).get(target)
+            if not record:
+                raise ValueError("Unknown target")
+            body = {name: record["body"][name] for name in ("path", "selector")}
+        body |= dict(v=2, type="watch", source="human", target=target, active=active)
+        return dict(id=self.board.record(body))
+
+    ROUTES = {"/visit": visit, "/review": review, "/intent": intent, "/watch": watch}
+
+
+def checked_selector(entry, selector, path):
+    """Return the selector, with only its known fields, and the selected version."""
+    fields = {"file": (), "function": ("name",), "lines": ("start", "end")}
+    kind = selector.get("kind") if isinstance(selector, dict) else None
+    if not isinstance(kind, str) or kind not in fields:
+        raise ValueError("Select a file, a function or lines")
+    found = watchlist.select(entry, selector, path)
+    # A posted hash names the lines the user saw.
+    seen = selector.get("hash") if kind == "lines" else None
+    if seen and found["version"] and (found["status"], found["version"]) != ("ok", seen):
+        raise Conflict("These lines changed since this page was loaded")
+    if found["status"] != "ok":
+        raise ValueError(f"The selected code is {found['status']}")
+    clean = {name: selector[name] for name in ("kind", *fields[kind])}
+    if kind == "lines":
+        clean["hash"] = found["version"]
+    return clean, found["version"]
+
+
+class Server(ThreadingHTTPServer):
+    # The default of 5 resets connections when a page or several tabs load at once.
+    request_queue_size = 128
+
+
+def make_server(board, port, demo_mode=False):
+    token = secrets.token_hex(24)
+    api = Api(board)
+
+    class Handler(BaseHTTPRequestHandler):
+        def send_data(self, content, mime, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(content)
+
+        def send_json(self, data, status=200):
+            content = json.dumps(data, allow_nan=False).encode()
+            self.send_data(content, "application/json", status)
+
+        def fail(self, status, message):
+            """The page shows this message to the user."""
+            self.send_json(dict(error=str(message).rstrip(".") + "."), status)
+
+        def answer(self, action):
+            """Run a route. Every failure gets a short answer without internals."""
+            try:
+                action()
+            except ConnectionError:
+                pass  # The browser left.
+            except Conflict as error:
+                self.fail(409, error)
+            except ValueError as error:
+                self.fail(400, error)
+            except Exception as error:
+                print(f"{self.path}: {error!r}", file=sys.stderr, flush=True)
+                self.fail(500, "Something failed. See the terminal running AgentBoard")
+
+        def do_GET(self):
+            self.answer(self.get)
+
+        def do_POST(self):
+            self.answer(self.post)
+
+        def get(self):
+            if self.headers.get("Host") != host:
+                return self.fail(403, "Forbidden")
+            route, _, query = self.path.partition("?")
+            if route in ASSETS:
+                file = HERE / ASSETS[route]
+                if not file.is_file():
+                    return self.fail(404, "Not found")
+                self.send_data(file.read_bytes(), MIME[file.suffix])
+            elif route == "/data":
+                try:
+                    data = board.read(query)
+                except ValueError as error:
+                    data = dict(error=str(error))
+                content = encode(dict(data, csrf=token, demo=demo_mode)).encode()
+                self.send_data(content, "application/json")
+            elif route == "/project":
+                self.send_json(dict(api.project(), csrf=token, demo=demo_mode))
+            elif route == "/code":
+                values = {name: found[-1] for name, found in parse_qs(query).items()}
+                target = text_field(values, "target")
+                self.send_json(api.code(target, text_field(values, "worktree")))
+            elif route == "/diff":
+                values = {name: found[-1] for name, found in parse_qs(query).items()}
+                path = text_field(values, "path")
+                self.send_json(api.diff(text_field(values, "worktree"), path))
+            else:
+                self.fail(404, "Not found")
+
+        def post(self):
+            size = self.headers.get("Content-Length", "")
+            size = int(size) if size.isascii() and size.isdigit() else 0
+            # Read even a refused body, or closing the socket could drop the answer.
+            raw = self.rfile.read(min(size, 16 * MAX_BODY))
+            if (
+                self.path not in api.ROUTES
+                or self.headers.get("Host") != host
+                or self.headers.get("Origin") != "http://" + host
+                or self.headers.get("X-Board") != token
+            ):
+                return self.fail(403, "The page is out of date. Refresh and try again")
+            if not 0 < size <= MAX_BODY:
+                raise ValueError("The request is empty or too large")
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                data = None
+            if not isinstance(data, dict):
+                raise ValueError("Send a JSON object")
+            self.send_json(api.post(self.path, data))
+
+    server = Server(("127.0.0.1", port), Handler)
+    host = f"127.0.0.1:{server.server_port}"
+    return server
+
+
+def serve(board, port, demo_mode=False, open_page=False):
+    with make_server(board, port, demo_mode) as server:
+        url = f"http://127.0.0.1:{server.server_port}"
+        print("Open", url, flush=True)
+        if open_page:
+            webbrowser.open(url)
+        server.serve_forever()

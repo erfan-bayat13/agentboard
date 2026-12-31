@@ -22,13 +22,13 @@ A researcher left the `training-lab` project on Dec 30 at 18:10 and returns on D
 | 18:45 | `exp-07` starts on the GPU | Reported |
 | 19:02 | The session that launched `exp-07` ends | Reported |
 | 20:12 | `attention-kernel` reports its first kernel edit | Reported |
-| 21:05 | `attention-kernel` reports loading the `cuda-kernels` skill, after that edit | Reported |
+| 21:05 | `attention-kernel` reports loading the `cuda-kernels` skill, after the changed kernel was first seen | Reported |
 | 21:40 | `attention-kernel` reports a batch-64 mismatch, asks a question and stops | Reported |
 | 23:30 | `shard-gen` reports the shard validation milestone complete | Reported |
 | 06:45 | `exp-07` finishes after 12h 00m | Reported |
 | 07:05 | Coordinator reports that AdamW conflicts with REQ-01 "Keep SGD" | Reported |
 
-That is nine changes since the last visit. Two need the researcher: the AdamW conflict and the kernel question.
+These are the nine headlines. The full list has 15 records, because it includes supporting reports and run finishes (AB-016). Two need the researcher: the AdamW conflict and the kernel question.
 
 **Evidence labels**, used on every claim: `[obs]` AgentBoard saw it · `[rep]` an agent said it · `[inf]` AgentBoard derived it · `[you]` a human judgment · `unknown` no evidence. The real UI should use words, never color alone.
 
@@ -49,14 +49,14 @@ That is nine changes since the last visit. Two need the researcher: the AdamW co
 │                                 [rep]               optimizer differs from REQ-01 >                │
 │  Data generation   3 of 4       Active [rep]        Publish manifest                 23:30         │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ (2) NEEDS YOU · 2                           │ (3) SINCE LAST VISIT · 9                             │
+│ (2) NEEDS YOU · 2                           │ (3) SINCE LAST VISIT · 15                            │
 │                                             │                                                      │
 │  1 Kernel question        CUDA kernel       │  07:05 Coordinator flagged AdamW    [rep]            │
 │    "Fix batch 64, or benchmark at 32?"      │  06:45 exp-07 finished, 12h 00m     [rep]            │
 │    unblocks Benchmarking    [Open thread]   │  23:30 Shard validation done        [rep]            │
-│    critical code changed: attention.cu      │  21:40 Kernel mismatch at batch 64  [rep]            │
+│                                             │  21:40 Kernel mismatch at batch 64  [rep]            │
 │  2 Optimizer changed      Training          │  21:05 Skill loaded after edit      [rep]            │
-│    REQ-01 Keep SGD  ->  code uses AdamW     │  + 4 earlier                   [Show all]            │
+│    REQ-01 Keep SGD  ->  code uses AdamW     │  + 10 more                     [Show all]            │
 │    train.py : train()       [Compare]       │                                                      │
 │    critical code changed: train()           │                                                      │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
@@ -66,7 +66,7 @@ That is nine changes since the last visit. Two need the researcher: the AdamW co
 │  > attention-kernel     waiting 21:40   CUDA kernel, Benchmarking   question open                  │
 │  > shard-gen            active 23:30    Data generation             tokens unknown                 │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ (5) EVIDENCE   Tests 1 weak, 1 failing   Skills 1 loaded after edit   Tokens 35,860 + unknown  >   │
+│ (5) EVIDENCE   Tests 1 of 2 failing      Skills 1 loaded after edit   Tokens 35,860 + unknown  >   │
 └────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -164,10 +164,10 @@ Opened by *Compare* in A. In B it is the right-hand side.
 │ QUESTION     "Fix batch 64, or benchmark at 32?"                                      [rep]        │
 │ LAST RESULT  2 of 3 reference cases pass, batch 64 mismatches                         [rep]        │
 │ NEXT STEP    Fix the padding path, then rerun                                         [rep]        │
-│ CODE         kernels/attention.cu 40-96   selected by you   changed since review      [obs]        │
+│ CODE         kernels/attention.cu         added since the run started                 [obs]        │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ 20:12  Reported first edit to attention.cu                                                         │
-│ 21:05  Reported loading skill cuda-kernels   (after the first reported edit)                       │
+│ 21:05  Reported loading skill cuda-kernels   (after the change was seen)                           │
 │ 21:40  Reported mismatch and stopped                                                               │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ Continue this thread: [Copy resume note]        Contributors: worker-b                             │
@@ -182,8 +182,7 @@ Opened by *Compare* in A. In B it is the right-hand side.
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ TESTS BY BEHAVIOR                                                                                  │
 │  Kernel matches CPU reference    failing: 1 of 3 cases                                [rep]        │
-│  Optimizer is SGD (REQ-01)       no linked test                                                    │
-│  Training runs                   weak: checks only that train is callable             [rep]        │
+│  1 smoke test passed             not linked to a behavior                             [rep]        │
 │  Assertions changed after a failure: unknown                                                       │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ SKILLS                                                                                             │
@@ -321,6 +320,8 @@ Each section returns when its first record arrives. There is no mode switch to s
 
 ## Compared with the D2 contract
 
+**All nine gaps below are now closed in the contract.** The table is kept as a record.
+
 Checked against [contract.md](contract.md) as of 11:02 local time on 2026-12-31. The two agree on evidence labels, optional coordinator, explicit "seen" button, stale reviews, agent-reported milestones and unknown tokens. D3 and D4 had no drafts to compare.
 
 **Missing from the contract, needed on screen**
@@ -344,7 +345,7 @@ Checked against [contract.md](contract.md) as of 11:02 local time on 2026-12-31.
 - *Needs you* holds every change to critical code (AB-010), conflicts, unclear assessments, scope warnings, stale reviews and questions for you. A plain agent decision stays in the change list.
 - A critical change is measured from your last review, or from when you selected the code if you never reviewed it. It clears when you review the current version.
 - If a critical change belongs to an entry already listed, mark that entry "critical code changed" instead of adding a second one. Otherwise it gets its own entry.
-- *Since last visit* leaves out token and run-finish events, which appear elsewhere.
+- *Since last visit* leaves out token events, which appear elsewhere. It includes run finishes (AB-016).
 
 **Example data differs.** D2 uses an FFT kernel thread, UTC times and 8,160 tokens. This document uses an attention kernel as its own workstream and 35,860 tokens. D3 should pick one set. The user named the CUDA kernel as a possible focus, so I suggest keeping it as a workstream. Show local time with the zone available on hover and focus.
 
