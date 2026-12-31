@@ -46,9 +46,11 @@ export function render(root, project, actions) {}
 | `review/review.js` | Decision page, thread page, code and review (U3) |
 | `evidence/evidence.js` | Tests, skills, tokens (U4) |
 
-`actions` has `open(ref)`, `back()`, `refresh()`, `review({item | target, worktree, version, state, note})`, `markSeen()`, `decide({proposal, state})`, `propose({requirement, kind, text, base_version})`, `code(target, worktree)` and `run(id)`. The calls that load or save return promises. A 409 rejects with `error.conflict === true` and the page reloads its data without discarding typed text.
+`actions` has `ref` (the open reference, such as `item:e17`), `open(ref)`, `back()`, `refresh()`, `review({item | target, worktree, version, state, note})`, `markSeen()`, `decide({proposal, state})`, `propose({requirement, kind, text, base_version})`, `code(target, worktree)` and `run(id)`. The calls that load or save return promises. A 409 rejects with `error.conflict === true` and the page reloads its data without discarding typed text.
 
-`shared.js` exports `escape`, `when`, `basis` and `text(event, project)`. All text from reports and repositories is untrusted. The content security policy forbids inline scripts and styles. The existing run review moves to `/run`, with the files `run.html` and `run.js`.
+`shared.js` exports `escape`, `when`, `basis` and `text(event, project)`. All text from reports and repositories is untrusted. The content security policy forbids inline scripts and styles. Each panel has its own stylesheet beside its script, with every rule scoped to the panel's ID. `board.css` holds the shared styles. `target:<id>` names no worktree, so its page shows every `targets` entry with that ID.
+
+The existing run review moves to `/run`, with the files `run.html` and `run.js`.
 
 ## Working rules for parallel tasks
 

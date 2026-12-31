@@ -109,6 +109,8 @@ States:
 | `v` | `1`. Added fields keep the version. Removed or redefined fields increase it | new |
 | `project` | `name` | existing `project` |
 | `generated_at` | Server time, so ages are reproducible in tests | observed |
+| `csrf`, `demo`, `states` | Token for `X-Board`, demo flag and the review states, as in `/data` | observed |
+| `warnings` | Storage problems as plain text, such as a store that could not be copied | observed |
 | `as_of` | `seq` and `tree` digest of this response | observed |
 | `visit` | Last saved visit, or `null` | human |
 | `coordinator` | Latest `briefing`, or `null` | reported |

@@ -1,15 +1,51 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentBoard · Run review</title>
+<title>AgentBoard</title>
 <link rel="stylesheet" href="/board.css">
-<script defer src="/board.js"></script>
-<header><div class="wrap row"><strong><i></i>AgentBoard</strong><span id="project"></span>
-<select id="runs" aria-label="Choose run"></select><button id="refresh">↻ Refresh</button></div></header>
-<main class="wrap">
-<p id="error" role="alert"></p>
-<div id="intro"></div>
-<div class="layout"><section><nav></nav><div id="list"></div></section><aside></aside></div>
+<link rel="stylesheet" href="/overview/overview.css">
+<link rel="stylesheet" href="/review/review.css">
+<link rel="stylesheet" href="/evidence/evidence.css">
+<script type="module" src="/board.js"></script>
+</head>
+<body>
+<header><div class="wrap row">
+  <strong><i></i>AgentBoard</strong>
+  <h1 id="name">Project</h1>
+  <a href="/run">Run review</a>
+  <span id="visit"></span>
+  <button id="refresh">Refresh</button>
+  <button class="seen wide">Mark as seen</button>
+</div></header>
+<main class="wrap" aria-busy="true">
+  <p id="status" role="status" aria-live="polite">Loading…</p>
+  <div id="stale" class="notice" hidden><p id="failure" role="alert"></p><button id="retry">Retry</button></div>
+  <p id="error" role="alert"></p>
+  <ul id="warnings" class="notice" aria-label="Warnings" hidden></ul>
+  <section id="empty" aria-labelledby="empty-title" hidden>
+    <h2 id="empty-title">Nothing recorded yet</h2>
+    <p>Start a run from a terminal in this repository, then refresh this page.</p>
+    <pre><code>agentboard start "Describe the task"</code></pre>
+  </section>
+  <section id="overview" aria-label="Overview" tabindex="-1">
+    <h2>Workstreams</h2><p class="loading">Loading…</p>
+    <h2>Needs you</h2><p class="loading">Loading…</p>
+    <h2>Since last visit</h2><p class="loading">Loading…</p>
+    <h2>Briefings</h2><p class="loading">Loading…</p>
+  </section>
+  <section id="detail" aria-label="Details" hidden>
+    <button id="back">Back</button>
+    <div id="review" tabindex="-1"><h2>Details</h2><p class="loading">Loading…</p></div>
+  </section>
+  <section id="evidence" aria-label="Evidence" tabindex="-1">
+    <h2>Evidence</h2><p class="loading">Loading…</p>
+  </section>
+  <p id="unreported" class="quiet"></p>
+  <button class="seen narrow">Mark as seen</button>
 </main>
+<div id="tip" role="tooltip" hidden></div>
+<noscript>AgentBoard needs JavaScript.</noscript>
+</body>
 </html>

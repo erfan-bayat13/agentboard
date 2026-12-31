@@ -1,106 +1,308 @@
+import {when} from '/shared.js';
+
 const $ = selector => document.querySelector(selector);
-const escape = s => String(s).replace(/[&<>"']/g, c => ({
-  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
-})[c]);
-const number = n => n == null ? 'Unknown' : n.toLocaleString();
-const time = t => new Date(t).toLocaleTimeString();
-let data, tab = 0;
-const badge = s => '<small>' + escape(s) + '</small>';
-const empty = s => '<p class="empty">' + s + '</p>';
+const names = ['overview', 'review', 'evidence'];
+const panels = {};
+const drafts = new Map(); // typed text and opened details, by panel and page
+let project = null, ref = null, depth = history.state?.depth ?? 0;
+let latest = 0, loading = null, saving = false, pressed = null, submitted = null;
 
-function diff(file, open = false) {
-  if (!file) return empty('No matching change in this snapshot.');
-  const lines = file.diff ? file.diff.split('\n').map((line, i) => {
-    const color = i < 2 ? '' : ({'+':'plus','-':'minus','@':'hunk'}[line[0]] || '');
-    return `<span class="${color}">${escape(line)}</span>`;
-  }).join('') : file.diff === null ? 'Preview unavailable · binary, link or snapshot limit' : 'No text difference · check file mode or final newline';
-  return `<details ${open ? 'open' : ''}><summary>${escape(file.path)}
-    ${file.added == null ? '' : `<b>+${file.added}</b> <em>−${file.removed}</em>`}
-    </summary><pre>${lines}</pre></details>`;
-}
+// Server
 
-function itemCard(item, index) {
-  const {review} = item;
-  const label = item.agent ? item.agent + ' · ' + item.type :
-    item.source === 'coverage' ? 'Reporting gap' : 'Observed · Git';
-  return `<article>
-    <div class="row"><small>${escape(label)}</small><span class="status ${review.state === 'pending' ? 'amber' : ''}">${escape(review.state)}</span></div>
-    <h3>${escape(item.summary)}</h3>
-    ${item.file ? diff(data.files.find(f => f.path === item.file), index === 0) : ''}
-    <form data-index="${index}">
-      <select aria-label="Review status">${data.states.map(s => `<option ${s === review.state ? 'selected' : ''}>${s}</option>`).join('')}</select>
-      <input aria-label="Review note" maxlength="1600" placeholder="Add a review note…" value="${escape(review.summary || '')}">
-      <button>Save review</button>
-    </form></article>`;
-}
-
-function renderList() {
-  const pending = data.items.filter(i => i.review.state === 'pending').length;
-  $('nav').innerHTML = [`Review · ${pending} pending`, `Files · ${data.files.length}`, `Timeline · ${data.events.length}`]
-    .map((label,i) => `<button aria-pressed="${tab === i}" data-tab="${i}">${label}</button>`).join('');
-  let content;
-  if (tab === 0) content = data.items.map(itemCard).join('') || empty('No review items. Check Files for observed changes.');
-  if (tab === 1) content = data.files.map(f => `<article>${[f.status,...f.tags].map(badge).join('')}
-    ${f.functions?.length ? '<p>Changed functions · ' + escape(f.functions.join(', ')) + '</p>' : ''}
-    ${diff(f)}</article>`).join('') || empty(data.unavailable ? 'Changes unknown.' : 'No changes since the run started.');
-  if (tab === 2) content = data.events.map(e => {
-    const target = e.item && data.items.find(i => i.id === e.item);
-    return `<article><div class="row">${badge(e.agent || e.source)} ${escape(e.type)} <time>${time(e.time)}</time></div>
-      <h3>${escape(e.state || '')} ${escape(e.summary || '')} ${e.tokens == null ? '' : number(e.tokens)+' tokens'}</h3>
-      ${e.item ? escape(target?.summary || e.item) : ''}${e.file ? diff(data.files.find(f => f.path === e.file)) : ''}</article>`;
-  }).join('') || empty('No events reported.');
-  $('#list').innerHTML = content;
-}
-
-function render() {
-  const run = data.runs.find(r => r.id === data.run);
-  $('#project').textContent = data.demo ? 'Demo / training-lab' : data.project;
-  $('#runs').innerHTML = data.runs.map(r => `<option value="${r.id}" ${r === run ? 'selected' : ''}>${r.id} · ${escape(r.task)}</option>`).join('');
-  const seconds = Math.floor(((data.finished ? Date.parse(data.finished) : Date.now()) - Date.parse(run.started))/1000);
-  $('#intro').innerHTML = `<div class="row">${badge(data.finished ? 'Finished' : 'In progress')} Run ${run.id} · ${new Date(run.started).toLocaleString()} · ${Math.floor(seconds/60)}m ${seconds%60}s</div>
-    <h1>${escape(run.task)}</h1>Scope &nbsp; ${data.scope.map(badge).join('') || 'Unspecified'}`;
-  const usage = data.events.filter(e => e.type === 'usage');
-  const used = data.events.filter(e => e.type === 'skill').map(e => e.summary);
-  const skills = [...new Set([...data.skills,...used])];
-  const tests = data.events.filter(e => e.type === 'test');
-  $('aside').innerHTML = `<article class="dark"><div class="row">Reported tokens</div>
-    <h2>${number(data.tokens)}</h2>
-    ${usage.map(e => `<div class="row">${escape(e.summary)} · ${escape(e.agent)}<strong>${number(e.tokens)}</strong></div>
-    <progress max="${data.tokens || 1}" value="${e.tokens}"></progress>`).join('')}
-    <footer>Only reported usage is counted.</footer></article>
-    <article><h4>Skills</h4>${skills.map(s => `<p class="row">${escape(s)}<span class="status ${used.includes(s) ? '' : 'amber'}">${used.includes(s) ? 'Reported' : 'Unconfirmed'}</span></p>`).join('') || 'Unknown'}
-    <hr><h4>Reported tests</h4>${tests.map(e => `<p>${escape(e.agent)} · ${escape(e.summary)}</p>`).join('') || 'Unknown'}</article>
-    <article><h4>Working tree · ${data.files.length} changed</h4>
-    ${data.files.slice(0,6).map(f => `<p class="row">${escape(f.path)}<span>${f.status}</span></p>`).join('')}
-    <footer>Compared with the start snapshot. Changes may come from any contributor.</footer></article>`;
-  renderList();
-}
-
-async function load(run = '') {
+async function call(path, body) {
+  let response;
   try {
-    const response = await fetch('/data?' + run);
-    const next = await response.json();
-    if (next.error) throw Error(next.error);
-    data = next;
-    data.items.sort((a,b) => Number(b.type === "assessment") - Number(a.type === "assessment"));
-    render();
-    $('#error').textContent = data.unavailable || '';
-  } catch (e) { $('#error').textContent = e.message; }
+    response = await fetch(path, body && {method: 'POST', body: JSON.stringify(body),
+      headers: {'X-Board': project.csrf, 'Content-Type': 'application/json'}});
+  } catch { throw Error('AgentBoard is not responding. Check that it is still running.'); }
+  const {ok, status} = response, data = await response.json().catch(() => null);
+  if (!ok || data?.error) throw Object.assign(Error(data?.error || `The server answered with error ${status}.`),
+    {status, conflict: status === 409});
+  if (!data) throw Error('The server sent an unreadable answer.');
+  return data;
 }
-$('nav').onclick = e => {
-  if (e.target.dataset.tab != null) { tab = Number(e.target.dataset.tab); renderList(); }
-};
-$('#list').onsubmit = async e => {
-  e.preventDefault();
-  const form = e.target;
-  const item = data.items[form.dataset.index].id;
+
+// Never rejects. A failure keeps the last content on the page.
+function load(done, form) {
+  return loading = refresh(++latest, done, form);
+}
+
+async function refresh(turn, done, form) {
+  $('#status').textContent = project ? 'Refreshing…' : 'Loading…';
+  $('main').ariaBusy = 'true';
+  if (!project) document.querySelectorAll('.loading').forEach(p => p.textContent = 'Loading…');
+  let next, failure;
+  try { next = await call('/project'); } catch (error) { failure = error; }
+  if (turn !== latest) return loading;
+  $('main').ariaBusy = 'false';
+  if (failure) {
+    $('#failure').textContent = (project ? `Not updated since ${when(project.generated_at, true)}. ` : 'Could not load the project. ') + failure.message;
+    $('#stale').hidden = false;
+    $('#status').textContent = done || '';
+    if (!project) document.querySelectorAll('.loading').forEach(p => p.textContent = 'Not loaded.');
+    return;
+  }
+  const first = !project;
+  project = next;
+  if ($('#stale').contains(document.activeElement)) $('#refresh').focus();
+  $('#stale').hidden = true;
+  $('#status').textContent = (done ? done + ' ' : '') + `Updated ${when(project.generated_at, true)}`;
+  frame();
+  names.forEach(name => name !== 'review' && draw(name, form));
+  await show(first, form);
+}
+
+async function save(path, body, done, form) {
+  if (saving) throw Error('Still saving the previous change.');
+  saving = true;
+  $('#error').textContent = '';
+  $('#status').textContent = 'Saving…';
   try {
-    const response = await fetch('/review', {method:'POST', headers:{'X-Board':data.csrf,'Content-Type':'application/json'},
-      body:JSON.stringify({run:data.run, item, state:form.querySelector('select').value, note:form.querySelector('input').value})});
-    if (!response.ok) throw Error('Could not save. Refresh and check whether the evidence changed.');
-    await load(data.run);
-  } catch (err) { $('#error').textContent = err.message; }
+    if (!project) throw Error('The project has not loaded yet.');
+    await call(path, body);
+  } catch (error) {
+    if (error.conflict || error.status === 403) await load();
+    else $('#status').textContent = '';
+    $('#error').textContent = 'Not saved. ' + (error.conflict
+      ? 'The project changed while this page was open. Your text is kept. Check the current version, then try again.'
+      : error.status === 403 ? 'The server refused the change, as it does after a restart. Try again.' : error.message);
+    throw error;
+  } finally { saving = false; }
+  await load(done, form);
+}
+
+// Page
+
+const report = [
+  ['tests', p => p.tests?.reports?.length || p.tests?.changed_files?.length],
+  ['skills', p => p.skills?.length],
+  ['tokens', p => p.tokens?.total?.value != null]];
+
+function frame() {
+  const {project: {name}, visit, warnings = []} = project;
+  const missing = report.filter(([, has]) => !has(project)).map(([label]) => label);
+  const empty = !project.runs.length && !project.changes.files.length && !project.targets.length
+    && !Object.keys(project.events).length;
+  $('#name').textContent = name + (project.demo ? ' (demo)' : '');
+  document.title = `${name} · AgentBoard`;
+  $('#visit').innerHTML = visit ? 'Last visit ' + when(visit.at) : 'First visit';
+  $('#warnings').replaceChildren(...warnings.map(text => Object.assign(document.createElement('li'), {textContent: text})));
+  $('#warnings').hidden = !warnings.length;
+  $('#unreported').textContent = missing.length ? `Not reported: ${missing.join(', ')}.` : '';
+  $('main').dataset.empty = empty;
+  $('main').dataset.evidence = missing.length < report.length;
+  place();
+}
+
+function place() {
+  const {empty, evidence} = $('main').dataset, detail = !!ref && !onOverview(ref);
+  $('#detail').hidden = !detail;
+  $('#empty').hidden = detail || empty !== 'true';
+  $('#overview').hidden = detail || empty === 'true';
+  $('#evidence').hidden = detail || empty === 'true' || evidence === 'false';
+  $('#unreported').hidden = detail || empty === 'true';
+  document.querySelectorAll('.seen').forEach(button => button.hidden = !project || (detail && button.matches('.narrow')));
+}
+
+// Draw one panel. Text the user typed, opened details and focus survive.
+async function draw(name, form) {
+  const root = $('#' + name), page = `${name} ${name === 'review' ? ref : ''}`;
+  const held = root.contains(document.activeElement) && document.activeElement !== root && key(document.activeElement);
+  if (root.dataset.page) drafts.set(root.dataset.page, snapshot(root, form));
+  root.dataset.page = page;
+  const settle = () => {
+    restore(root, drafts.get(page));
+    if (held && document.activeElement === document.body) (find(held) ?? root).focus({preventScroll: true});
+  };
+  try {
+    const drawn = panels[name].render(root, project, actions);
+    settle();
+    if (drawn?.then) {
+      await drawn;
+      if (root.dataset.page === page) settle();
+    }
+  } catch (error) {
+    console.error(error);
+    root.innerHTML = '<p class="empty">This section could not be shown. Reload the page to try again.</p>';
+  }
+}
+
+// Navigation. The address holds the reference: /#thread:cuda-fft
+
+const onOverview = ref => /^(workstream|milestone):/.test(ref);
+const address = ref => '#' + encodeURIComponent(ref);
+
+function current() {
+  try {
+    const value = decodeURIComponent(location.hash.slice(1));
+    return value.includes(':') ? value : null;
+  } catch { return null; }
+}
+
+// Events and experiments have no page of their own. They lead to their item or thread.
+function resolve(ref) {
+  const cut = ref.indexOf(':'), kind = ref.slice(0, cut), id = ref.slice(cut + 1);
+  if (kind === 'event') {
+    const event = project.events[id];
+    if (project.items.some(item => item.id === id)) return 'item:' + id;
+    if (event?.thread) return 'thread:' + event.thread;
+    if (event?.subject && !event.subject.startsWith('event:')) return resolve(event.subject);
+  }
+  if (kind === 'experiment') {
+    const thread = project.experiments.find(entry => entry.id === id)?.thread;
+    if (thread) return 'thread:' + thread;
+  }
+  return ref;
+}
+
+const parent = ref => project.milestones.find(entry => 'milestone:' + entry.id === ref)?.workstream;
+
+async function show(moved, form) {
+  ref = current();
+  if (ref && project) ref = resolve(ref);
+  if (ref?.startsWith('run:')) return location.replace('/run?' + encodeURIComponent(ref.slice(4)));
+  place();
+  if (!project) return;
+  const page = ref;
+  const drawn = ref && !onOverview(ref) ? draw('review', form) : null;
+  if (!moved) return drawn;
+  settle();
+  await drawn;
+  if (page === ref && [document.body, $('#review')].includes(document.activeElement)) settle();
+}
+
+// Focus the control that was used here before, otherwise the start of the page.
+function settle() {
+  const {focus, y} = history.state ?? {};
+  const control = focus && find(focus);
+  if (control) {
+    scrollTo(0, y);
+    return control.focus({preventScroll: true});
+  }
+  if (!ref && document.activeElement === document.body && !depth && !focus) return; // first load
+  const root = ref && !onOverview(ref) ? $('#review') : $('#overview');
+  const row = name => root.querySelector(`[data-ref="${CSS.escape(name)}"]`);
+  const target = ref && onOverview(ref) && (row(ref) ?? row('workstream:' + parent(ref)));
+  const start = target || root.querySelector('h1, h2') || root;
+  if (!start.matches('a, button, [tabindex]')) start.tabIndex = -1;
+  if (!target) scrollTo(0, 0);
+  start.focus();
+}
+
+function remember(control) {
+  if (control) history.replaceState({...history.state, depth, focus: key(control), y: scrollY}, '');
+}
+
+function open(next) {
+  remember(pressed?.isConnected ? pressed : document.activeElement);
+  next = resolve(next);
+  if (next.startsWith('run:')) return location.assign('/run?' + encodeURIComponent(next.slice(4)));
+  if (next !== ref) history.pushState({depth: ++depth}, '', address(next));
+  $('#error').textContent = '';
+  show(true);
+}
+
+function back() {
+  if (depth > 0) return history.back();
+  history.replaceState({depth: 0}, '', location.pathname);
+  show(true);
+}
+
+// Finding the same control again after a panel is redrawn
+
+const controls = 'a, button, input, textarea, select, summary, details, time, [tabindex]';
+function signature(node) {
+  const own = {...node.dataset}, form = node.closest('form');
+  const named = node.id || Object.keys(own).length;
+  return JSON.stringify([node.tagName, node.id, own, node.name, node.getAttribute('aria-label'),
+    node.type === 'radio' || node.type === 'checkbox' ? node.value : '',
+    named || node.matches('input, textarea, select') ? '' : (node.querySelector('summary') ?? node).textContent,
+    form && form !== node ? [form.id, {...form.dataset}] : 0]);
+}
+const alike = (root, sign) => [...root.querySelectorAll(controls)].filter(node => signature(node) === sign);
+
+function key(node) {
+  const root = node.closest(names.map(name => '#' + name).join()) ?? document.body, sign = signature(node);
+  return {root: root.id, sign, nth: alike(root, sign).indexOf(node)};
+}
+const find = ({root, sign, nth}) => alike(root ? $('#' + root) : document.body, sign)[nth];
+
+function changed(field) {
+  if (field.type === 'radio' || field.type === 'checkbox') return field.checked !== field.defaultChecked;
+  if (field.tagName !== 'SELECT') return field.value !== field.defaultValue;
+  const options = [...field.options];
+  return field.value !== (options.find(option => option.defaultSelected) ?? options[0])?.value;
+}
+
+function snapshot(root, form) {
+  return [...root.querySelectorAll('input, textarea, select, details')]
+    .filter(node => node.tagName === 'DETAILS' || (!form?.contains(node) && changed(node)))
+    .map(node => ({key: key(node), value: node.value, checked: node.checked, open: node.open}));
+}
+
+function restore(root, saved = []) {
+  for (const {key, value, checked, open} of saved) {
+    const node = find(key);
+    if (!node) continue;
+    if (node.tagName === 'DETAILS') node.open = open;
+    else if (node.type === 'radio' || node.type === 'checkbox') node.checked = checked;
+    else if (!changed(node)) node.value = value;
+  }
+}
+
+// What panels can do. A failed save shows its message here and also rejects.
+
+const actions = {
+  get ref() { return ref; },
+  open, back,
+  refresh() { $('#error').textContent = ''; return load(); },
+  review: body => save('/review', body, 'Review saved.', submitted),
+  decide: body => save('/intent', body, 'Decision saved.', submitted),
+  propose: body => save('/intent', body, 'Proposal saved.', submitted),
+  markSeen: () => save('/visit', {seq: project?.as_of.seq, tree: project?.as_of.tree}, 'Marked as seen.'),
+  code: (target, worktree) => call('/code?' + new URLSearchParams({target, worktree})),
+  run: id => call('/data?' + encodeURIComponent(id))
 };
-$('#runs').onchange = e => load(e.target.value);
-$('#refresh').onclick = () => load(data?.run);
+
+addEventListener('click', event => {
+  submitted = null;
+  pressed = event.target.closest?.('a, button, summary, [tabindex]');
+  if (pressed?.matches('a[href]')) remember(pressed);
+}, true);
+addEventListener('submit', event => submitted = event.target, true);
+addEventListener('hashchange', () => {
+  depth = history.state?.depth ?? depth + 1;
+  if (!history.state) history.replaceState({depth}, '');
+  $('#error').textContent = '';
+  show(true);
+});
+$('#refresh').onclick = $('#retry').onclick = actions.refresh;
+$('#back').onclick = back;
+document.querySelectorAll('.seen').forEach(button => button.onclick = () => actions.markSeen().catch(() => {}));
+
+// Full time on hover and focus
+const tip = $('#tip');
+function hint(event) {
+  const time = event.target.closest?.('time[data-full]');
+  tip.hidden = !time;
+  if (!time) return;
+  tip.textContent = time.dataset.full;
+  time.setAttribute('aria-describedby', 'tip');
+  const box = time.getBoundingClientRect();
+  tip.style.left = Math.max(8, Math.min(box.left, innerWidth - tip.offsetWidth - 8)) + 'px';
+  tip.style.top = (box.bottom + tip.offsetHeight + 8 > innerHeight ? box.top - tip.offsetHeight - 4 : box.bottom + 4) + 'px';
+}
+addEventListener('mouseover', hint);
+addEventListener('focusin', hint);
+addEventListener('focusout', () => tip.hidden = true);
+addEventListener('scroll', () => tip.hidden = true, true);
+addEventListener('keydown', event => { if (event.key === 'Escape') tip.hidden = true; });
+
+history.scrollRestoration = 'manual';
+await Promise.all(names.map(async name => {
+  try { panels[name] = await import(`/${name}/${name}.js`); }
+  catch (error) { console.error(error); }
+}));
+ref = current();
+place();
 load();
