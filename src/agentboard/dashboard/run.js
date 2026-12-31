@@ -13,7 +13,7 @@ function diff(file, open = false) {
   const lines = file.diff ? file.diff.split('\n').map((line, i) => {
     const color = i < 2 ? '' : ({'+':'plus','-':'minus','@':'hunk'}[line[0]] || '');
     return `<span class="${color}">${escape(line)}</span>`;
-  }).join('') : file.diff === null ? 'Preview unavailable · binary, link or snapshot limit' : 'No text difference · check file mode or final newline';
+  }).join('') : file.note ? escape(file.note) : file.diff === null ? 'Preview unavailable · binary, link or snapshot limit' : 'No text difference · check file mode or final newline';
   return `<details ${open ? 'open' : ''}><summary>${escape(file.path)}
     ${file.added == null ? '' : `<b>+${file.added}</b> <em>−${file.removed}</em>`}
     </summary><pre>${lines}</pre></details>`;
@@ -72,7 +72,7 @@ function render() {
     <hr><h4>Tests</h4>${tests.map(e => `<p>${escape(e.summary)} <small>${e.source === 'observed' ? 'measured' : 'reported'}${e.agent ? ', ' + escape(e.agent) : ''}</small></p>`).join('') || 'Unknown'}</article>
     <article><h4>${data.files.length} changed ${data.files.length === 1 ? 'file' : 'files'}</h4>
     ${data.files.slice(0,6).map(f => `<p class="row">${escape(f.path)}<span>${f.status}</span></p>`).join('')}
-    <footer>Compared with the start snapshot. Changes may come from any contributor.</footer></article>`;
+    <footer>Compared with the start snapshot. Changes may come from any contributor.${data.left_out ? ` ${number(data.left_out)} ${data.left_out === 1 ? 'file is' : 'files are'} left out by .agentboardignore and not compared.` : ''}${data.text_removed ? ` Source text removed on ${escape(data.text_removed.slice(0, 10))}.` : ''}</footer></article>`;
   renderList();
 }
 

@@ -43,6 +43,12 @@ def tokens(records, runs, state):
     )
 
 
+def since_visit(records, runs, state, visit):
+    """Tokens reported since the last visit. Unknown without a visit or a report."""
+    new = [r for r in records if visit and r["seq"] > visit["through_seq"] and not r["imported"]]
+    return add_up(list(usage(new, runs, state)))
+
+
 def thread_tokens(records, runs, state):
     reports = list(usage(records, runs, state))
     return {name: add_up([r for r in reports if r[2] == name]) for name in state["thread"]}

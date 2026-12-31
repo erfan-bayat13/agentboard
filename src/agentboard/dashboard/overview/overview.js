@@ -77,7 +77,7 @@ function figure(entry, {project, slot, actions}) {
   if (entry.kind === 'scope' && file && entry.item.run?.value || target || file && entry.item.run?.value) return slot(async () => {
     const found = target && !entry.item ? await actions.code(target.id, target.worktree)
       : (await actions.run(entry.item.run.value)).files.find(other => other.path === (target?.path ?? file.path));
-    return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : '<p class="fine">No diff is available for this file.</p>';
+    return found?.diff ? `<p class="path">${escape(target?.path ?? file.path)}</p>${lines(found.diff)}` : `<p class="fine">${escape(found?.note ?? 'No diff is available for this file.')}</p>`;
   });
   return '';
 }
