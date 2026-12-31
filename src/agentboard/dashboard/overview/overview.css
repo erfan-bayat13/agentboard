@@ -95,6 +95,7 @@
 #overview .proofline b{display:block;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 #overview .proofline b :is(.link,a){font-weight:600;color:inherit;text-decoration-color:#a3a7c2}
 #overview .proofline b :is(.link,a):hover{text-decoration-color:currentColor}
+#overview .proofline .accept{margin-top:9px;padding:5px 11px;font-size:14px}
 #overview .proofline small{color:var(--soft);font-size:13px}
 #overview .proofline p{margin:2px 0 0;font-size:14px;color:var(--soft)}
 #overview .proofline .broken p{color:#a5363c}

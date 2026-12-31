@@ -4,7 +4,7 @@ The request itself is `given`. Every later step is `proven`, `weak`, `broken` or
 or the user decided counts as proven. An agent's word alone is weak. No model is used.
 """
 
-from .history import code_digest, moment, shown_at
+from .history import code_digest, moment, review_status, shown_at
 
 SETTLED = ("accepted", "dismissed")
 ORDER = ("broken", "weak", "missing", "proven")
@@ -138,13 +138,32 @@ def tested(tests, proof, findings):
     return result("weak" if notes else "proven", ", ".join(notes) or "Measured on this code")
 
 
-def reviewed(choices, scope):
+def acceptance(run, proof, waiting, records):
+    """The user's answer to a task as a whole. It covers the files the run changed.
+
+    It is only offered if no decision or scope warning has to be answered instead, so
+    one click cannot settle a conflict by accident.
+    """
+    if not run or proof["current"] is None or waiting:
+        return None
+    current = proof["current"]
+    changed = {f["path"]: current[f["path"]] if f["path"] in current else dict(hash="") for f in proof["files"]}
+    item, version = "task/" + run["id"], code_digest(changed)
+    return dict(item=item, version=version, review=review_status(version, records, item=item))
+
+
+def reviewed(choices, scope, whole):
     items = [checks[0] if checks else choice for choice, checks in choices] + scope
     answers = [standing(item) for item in items]
     done = sum(answer in SETTLED for answer in answers)
     left = next((item for item in items if standing(item) not in SETTLED), None)
     ref = left and "item:" + left["id"]
     if not items:
+        answer = whole and standing(whole)
+        if answer == "accepted":
+            return step("you", "proven", "Accepted", "You accepted this task", "human")
+        if answer == "stale":
+            return step("you", "weak", "Changed since you accepted it", None, "observed")
         return step("you", "missing", "Not reviewed", "No decision to review")
     if "revision requested" in answers:
         item = items[answers.index("revision requested")]
@@ -190,12 +209,13 @@ def tasks(records, runs, evidence, commit, items, requirements):
         open_ = [i for i in items if i["kind"] == "finding" and belongs(i, name) and standing(i) not in SETTLED]
         tests = [r for r in records if r["body"]["type"] == "test" and owners[r["id"]] == name
                  and (name or r["worktree"] == proof["worktree"])]  # fmt: skip
+        whole = acceptance(run, proof, mine or scope, records)
         steps = [
             asked(run, requirements, [i for choice, checks in mine for i in (choice, *checks)]),
             chose(mine, agreed),
             changed(proof, scope, [i for i in open_ if not i["about_tests"]]),
             tested(tests, proof, [i for i in open_ if i["about_tests"]]),
-            reviewed(mine, scope),
+            reviewed(mine, scope, whole),
         ]
     # Many tasks involve no decision worth reporting, so its absence alone is no gap.
         first = next(
@@ -203,7 +223,7 @@ def tasks(records, runs, evidence, commit, items, requirements):
             None,
         )
         return dict(run=name, thread=run and run["thread"], worktree=proof["worktree"],
-                    finished=proof["finished"], stops_at=first, steps=steps)  # fmt: skip
+                    finished=proof["finished"], stops_at=first, acceptance=whole, steps=steps)  # fmt: skip
 
     result = [entry(run, dict(evidence[run["id"]], id=run["id"])) for run in runs]
     if commit and commit["files"]:

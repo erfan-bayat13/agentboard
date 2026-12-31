@@ -288,7 +288,7 @@ The hook stores the skill name, the session ID and file paths. It never stores p
 | `broken` | Contradicted: a conflict with an accepted requirement, a file outside the scope, a failed test or a requested change |
 | `missing` | Nothing is known |
 
-`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test counts as proven only if it was measured, passed, ran on the final files of the run and left nothing worth a look. A test or decision that names no run belongs to the latest run of its thread that had started by then. Proven means that this step has evidence, not that the code is correct.
+`stops_at` names the first step that is neither `given` nor `proven`, or is `null`. A missing decision report alone does not stop it, because many tasks need none. If several decisions differ, the worst one is shown. A test counts as proven only if it was measured, passed, ran on the final files of the run and left nothing worth a look. A test or decision that names no run belongs to the latest run of its thread that had started by then. `acceptance` lets the user accept a task as a whole, or take that back with `pending`. Its `item` is `task/<run>` and its `version` covers the files the run changed, so a later change makes the answer stale. It is `null` while the task has any decision or scope warning, because those are answered one by one. It never changes the other steps: a failed test stays failed. Proven means that this step has evidence, not that the code is correct.
 
 **Measured tests.** `tests.measured[]` holds results of `agentboard test`, newest first. The outcome is the exit code. `code_current` says whether the files are still the ones tested. `suite` counts Python tests and assertions, with `null` for files that cannot be read. `changes` lists tests added, changed or removed.
 
@@ -368,14 +368,14 @@ A researcher last visited at 18:00, before a 12-hour GPU run. Hashes are shorten
   {"id":"REQ-01","kind":"constraint","accepted":{"version":1,"text":"Keep SGD","at":"2026-12-30T17:05:00Z","basis":"human","sources":["event:e03","event:e04"]},"history":[{"version":1,"text":"Keep SGD","sources":["event:e03","event:e04"]}],"proposals":[]}
  ],
  "proof":[
-  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","steps":[
+  {"run":"0f1e2d3c4b5a","thread":"cuda-fft","worktree":"fft","finished":null,"stops_at":"tested","acceptance":{"item":"task/0f1e2d3c4b5a","version":"task-0f1e-k1","review":{"state":"pending","freshness":"none","note":null}},"steps":[
    {"key":"asked","state":"given","summary":"Write the FFT kernel","detail":null,"basis":"reported","ref":"run:0f1e2d3c4b5a","sources":[]},
    {"key":"chose","state":"missing","summary":"No decision reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
    {"key":"changed","state":"proven","summary":"fft.cu","detail":"+40 −0","basis":"observed","ref":"run:0f1e2d3c4b5a","sources":[]},
    {"key":"tested","state":"missing","summary":"No test reported","detail":null,"basis":"unknown","ref":null,"sources":[]},
    {"key":"you","state":"missing","summary":"Not reviewed","detail":"No decision to review","basis":"unknown","ref":null,"sources":[]}
   ]},
-  {"run":"a1b2c3d4e5f6","thread":"stabilize","worktree":"main","finished":"2026-12-30T20:05:00Z","stops_at":"chose","steps":[
+  {"run":"a1b2c3d4e5f6","thread":"stabilize","worktree":"main","finished":"2026-12-30T20:05:00Z","stops_at":"chose","acceptance":null,"steps":[
    {"key":"asked","state":"given","summary":"Fix training instability while keeping SGD","detail":"You agreed: Keep SGD","basis":"reported","ref":"run:a1b2c3d4e5f6","sources":[]},
    {"key":"chose","state":"broken","summary":"Switched to AdamW to stabilize updates","detail":"Conflicts with what you agreed","basis":"reported","ref":"item:e17","sources":["event:e09","event:e17"]},
    {"key":"changed","state":"proven","summary":"train.py","detail":"+1 −1","basis":"observed","ref":"run:a1b2c3d4e5f6","sources":[]},
@@ -507,7 +507,7 @@ Names are proposals. Backend functions other than B1 are pure: records and snaps
 | `GET /data?<run>` | existing | Unchanged |
 | `GET /diff?worktree=<name>&path=<path>` | a changed file in a known worktree | Compared with the last commit |
 | `GET /code?target=<id>&worktree=<name>` | saved targets and known worktrees only | Cannot be used to read arbitrary paths |
-| `POST /review` | `item`, or `target` and `worktree`, then `state`, `note`, `version`, `run` for old callers | 409 if outdated |
+| `POST /review` | `item`, including `task/<run>`, or `target` and `worktree`, then `state`, `note`, `version`, `run` for old callers | 409 if outdated |
 | `POST /visit` | `seq`, `tree` | 409 if the tree is no longer known |
 | `POST /intent` | `proposal`, `state` to decide, or `requirement`, `kind`, `text`, `base_version` to propose. Proposing never accepts | 409 if `base_version` is outdated |
 | `POST /watch` | `target`, `path`, `selector`, `active` | Path must be inside the worktree |

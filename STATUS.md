@@ -24,7 +24,6 @@ Try it with `uv run agentboard demo` or `--case solo`.
 - A finished run shows its frozen diff. Current file text is shown only for selected code.
 - Critical code and new requirements have no form in the dashboard yet. `POST /watch` exists without a screen.
 - The Runs page accepts a review of code that changed after the page loaded (Q1-3). The board refuses it.
-- A task without a reported decision cannot be reviewed as a whole, so its proof line always ends before "You".
 - Code rules read Python only, plus dependency files of several languages.
 - The hook adapter was tested with made-up input, not yet inside a live Claude Code or Codex session.
 - Nobody has tried the dashboard with a screen reader (D4-26).

@@ -16,8 +16,9 @@ from urllib.parse import urlencode
 
 from agentboard import analysis, demo, hook, proof, statusline, testrun
 from agentboard.board import Board
+from agentboard.history import Conflict
 from agentboard.overview import project
-from agentboard.server import make_server
+from agentboard.server import Api, make_server
 
 
 def tree(**files):
@@ -256,6 +257,32 @@ class ProofTest(Repository):
         self.assertIsNone(task["stops_at"])
         self.put("a.py", "def f():\n    return 3\n")
         self.assertEqual(self.steps()[0]["tested"], "weak")
+
+    def test_accept_a_whole_task(self):
+        self.measure()
+        accept = Api(self.board).review
+
+        def answer(state, version=None):
+            whole = self.steps()[1]["acceptance"]
+            data = dict(item=whole["item"], version=version or whole["version"], state=state)
+            return accept(data)
+
+        with self.assertRaises(Conflict):
+            answer("accepted", "old")
+        with self.assertRaises(ValueError):
+            answer("dismissed")
+        answer("accepted")
+        self.assertIsNone(self.steps()[1]["stops_at"])
+        answer("pending")
+        self.assertEqual(self.steps()[1]["stops_at"], "you")
+        answer("accepted")
+        self.put("a.py", "def f():\n    return 3\n")
+        self.assertEqual(self.steps()[1]["steps"][4]["summary"], "Changed since you accepted it")
+        whole = self.steps()[1]["acceptance"]
+        self.say("decision", summary="Return 3")
+        self.assertIsNone(self.steps()[1]["acceptance"])  # the decision needs its own answer
+        with self.assertRaises(Conflict):
+            accept(dict(item=whole["item"], version=whole["version"], state="accepted"))
 
     def test_work_without_a_task_stops_at_the_request(self):
         with self.board.connect() as db:

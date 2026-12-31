@@ -105,6 +105,8 @@ class Api:
         else:
             body["item"] = text_field(data, "item")
             view = overview.read(self.board)
+            if body["item"].startswith("task/"):
+                return self.accept(body, view)
             item = next((i for i in view.items if i["id"] == body["item"]), None)
             if not item:
                 # Scope warnings and questions disappear when their evidence changes.
@@ -118,6 +120,18 @@ class Api:
                 body["run"] = item["run"]["value"]
         if body["version"] != current:
             raise Conflict("The evidence changed since this page was loaded")
+        return dict(id=self.board.record(body))
+
+    def accept(self, body, view):
+        """Accept a whole task, or take that back."""
+        found = overview.proofs(view)
+        task = next((t for t in found if "task/" + str(t["run"]) == body["item"]), None)
+        if not task or body["state"] not in ("accepted", "pending"):
+            raise ValueError("Unknown task or answer")
+        if not task["acceptance"]:
+            raise Conflict("Review the decisions and warnings of this task first")
+        if body["version"] != task["acceptance"]["version"]:
+            raise Conflict("The code changed since this page was loaded")
         return dict(id=self.board.record(body))
 
     def intent(self, data):

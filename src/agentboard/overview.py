@@ -47,6 +47,13 @@ def items(records, runs, state, evidence, trees):
     )
 
 
+def proofs(view):
+    requirements = intent.requirements(view.records)
+    return proof.tasks(
+        view.records, view.runs, view.evidence, view.commit, view.items, requirements
+    )
+
+
 def project(board, now=None):
     return compose(board, read(board), now)
 
@@ -56,7 +63,6 @@ def compose(board, view, now=None):
     now = now or storage.now()
     records, runs, state = view.records, view.runs, view.state
     trees, evidence, visit = view.trees, view.evidence, view.visit
-    requirements = intent.requirements(records)
     response = dict(
         v=1,
         project=dict(name=board.main_root.name),
@@ -83,8 +89,8 @@ def compose(board, view, now=None):
             )
             for run in runs
         ],
-        requirements=requirements,
-        proof=proof.tasks(records, runs, evidence, view.commit, view.items, requirements),
+        requirements=intent.requirements(records),
+        proof=proofs(view),
         items=view.items,
         changes=briefing.changes(records, visit, trees, evidence, runs),
         targets=watchlist.targets(records, trees, evidence),

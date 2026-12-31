@@ -148,16 +148,21 @@ const marks = {
   proven: '<circle r="9"/><path class="sign" d="M-4 0l3 3l5-6"/>', weak: '<circle class="open" r="8"/><path class="half" d="M0-8A8 8 0 0 0 0 8Z"/>',
   broken: '<rect x="-8" y="-8" width="16" height="16" rx="3"/><path class="sign" d="M-3.5-3.5l7 7M3.5-3.5l-7 7"/>', missing: '<circle class="open" r="8"/>', given: '<circle r="4"/>'};
 
-function proofStep(step, held) {
+function proofStep(step, held, whole) {
   const text = escape(step.summary), page = {tests: '/#tests', code: '/#code'}[step.ref];
   const label = page ? `<a href="${page}">${text}</a>` : step.ref ? `<button class="link" data-open="${escape(step.ref)}">${text}</button>` : text;
   return `<li class="${escape(step.state)} ${held ? 'held' : ''}"><svg viewBox="-10 -10 20 20" width="20" height="20" aria-hidden="true">${marks[step.state] ?? marks.missing}</svg>
-    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${proofWords[step.state] ? `<span class="unseen">${proofWords[step.state]}</span>` : ''}</div></li>`;
+    <div><small>${columns[step.key]}</small><b>${label}</b>${step.detail ? `<p>${escape(step.detail)}</p>` : ''}${proofWords[step.state] ? `<span class="unseen">${proofWords[step.state]}</span>` : ''}${whole ? accept(whole) : ''}</div></li>`;
+}
+
+function accept({item, version, review}) {
+  const done = review.state === 'accepted' && review.freshness === 'current';
+  return `<button class="accept" data-accept="${escape(item)}" data-version="${escape(version)}" data-state="${done ? 'pending' : 'accepted'}">${done ? 'Undo' : 'Accept this task'}</button>`;
 }
 
 function proofRow(task) {
   const stop = task.stops_at ? task.steps.findIndex(step => step.key === task.stops_at) : task.steps.length;
-  return `<li><ol class="proofline">${task.steps.map((step, index) => proofStep(step, index < stop)).join('')}</ol></li>`;
+  return `<li><ol class="proofline">${task.steps.map((step, index) => proofStep(step, index < stop, step.key === 'you' && task.acceptance)).join('')}</ol></li>`;
 }
 
 function proof({proof: tasks}) {
@@ -214,6 +219,8 @@ export async function render(root, project, actions) {
   }
   root.onchange = event => { if (event.target.name === 'every') { every = event.target.checked; paint(); root.querySelector('[name=every]').focus(); } };
   root.onclick = event => {
+    const answer = event.target.closest('[data-accept]');
+    if (answer) return void actions.review({item: answer.dataset.accept, version: answer.dataset.version, state: answer.dataset.state, note: ''}).catch(() => {});
     const control = event.target.closest('[data-open]');
     if (control) actions.open(control.dataset.open);
   };

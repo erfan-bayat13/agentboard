@@ -41,4 +41,4 @@ The user found the project had drifted from the [brief](../../AgentBoard-project
 - Still missing from the brief: impact map, structure checks beyond Python, HTTP or MCP reporting, instruction drift, comparing work with and without a skill, redaction and retention.
 - Restart: `uv run agentboard demo`, then `uv run python -m unittest -v`.
 
-**Proof line.** The user approved it for the Board. `proof.py` builds `proof[]` for each run: asked, chose, changed, tested, reviewed. The rules are in the [contract](../contract.md), the tests in `ProofTest`. Open question: a way to accept a whole task that has no decision.
+**Proof line.** The user approved it for the Board. `proof.py` builds `proof[]` for each run: asked, chose, changed, tested, reviewed. The rules are in the [contract](../contract.md), the tests in `ProofTest`. A task with nothing else to review has an "Accept this task" button, also approved.
